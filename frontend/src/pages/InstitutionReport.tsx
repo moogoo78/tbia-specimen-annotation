@@ -474,7 +474,7 @@ function DiffRow({ a, focused, onFocus, isReviewer, busy, onReview }: {
   // fact a curator most wants to see, since it says which reading to trust.
   const corrected = a.ai_value != null && a.ai_value !== a.proposed_value;
   return (
-    <div data-diff={a.id} data-status={a.status} data-current={a.is_current ? "1" : "0"} onClick={onFocus} style={{
+    <div data-diff={a.id} data-status={a.status} data-current={a.is_current ? "1" : "0"} data-verified={a.verified_at ? "1" : "0"} onClick={onFocus} style={{
       padding: "6px 8px", borderBottom: `1px solid ${t.borderSoft}`,
       borderLeft: `3px solid ${focused ? t.warn : "transparent"}`,
     }}>

@@ -34,7 +34,7 @@ class ReportPage extends Page {
   diffs() {
     return this.eval(`[...document.querySelectorAll("[data-diff]")].map((d) => ({
       id: Number(d.getAttribute("data-diff")), status: d.getAttribute("data-status"),
-      current: d.getAttribute("data-current") === "1" }))`);
+      current: d.getAttribute("data-current") === "1", verified: d.getAttribute("data-verified") === "1" }))`);
   }
   clickTile(label) {
     return this.eval(`document.querySelector('[data-tile=${JSON.stringify(label)}]').click()`);
@@ -47,7 +47,7 @@ class ReportPage extends Page {
     })()`);
   }
   param(k) { return this.eval(`new URLSearchParams(location.search).get(${JSON.stringify(k)})`); }
-  api(path) { return this.eval(`fetch(${JSON.stringify(path)}).then((r) => r.json())`); }
+  api(path) { return this.eval(`fetch(${JSON.stringify(path)}, { cache: "no-store" }).then((r) => r.json())`); }
   async devLogin(email) {
     return this.eval(`(async () => {
       const cfg = await fetch("/api/auth/dev-login/config").then((r) => r.json()).catch(() => null);
@@ -142,11 +142,11 @@ async function main() {
         check("changes data — set REPORT_REVIEW=1 against a throwaway store to run", true);
         return;
       }
-      // The admin: it may verify on any institution, where the demo curator only on HAST.
+      // The admin: it may verify on any institution, where the demo curator only on BRMAS.
       if (!(await page.devLogin("admin@tbia.test"))) { check("dev login is off — skipped", true); return; }
       await page.goto(`${href}?state=consensus`);
       await sleep(2000);
-      const target = (await page.diffs()).find((d) => d.status === "posted" && d.current);
+      const target = (await page.diffs()).find((d) => d.status === "posted" && d.current && !d.verified);
       if (!target) { check("no community value — skipped", true); return; }
       const before = (await page.api(`/api/reports/institutions/${encodeURIComponent(key)}`)).by_state.verified;
       await page.eval(`[...document.querySelector('[data-diff="${target.id}"]').querySelectorAll("button")]

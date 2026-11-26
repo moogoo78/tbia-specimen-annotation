@@ -14,11 +14,12 @@ from .models import User
 # (email, display_name, role, is_identifier, institution_code) — no passwords;
 # ORCID-only auth. The contributor holds the identifier flag and the curator
 # does not, so dev and the tests have one of each side of it. The curator speaks
-# for HAST, which is in registry.json (the test fixture's datasets are not, so a
-# test that needs one in scope sets it).
+# for BRMAS (Academia Sinica, which holds HAST) — a registry.json *code*, not a
+# collection acronym; test_seed_registry checks it resolves. The test fixture's
+# datasets are not in the registry, so a test that needs one in scope sets it.
 DEMO_USERS = [
     ("contributor@tbia.test", "Ada Contributor", "contributor", True, None),
-    ("curator@tbia.test", "Cai Curator", "curator", False, "HAST"),
+    ("curator@tbia.test", "Cai Curator", "curator", False, "BRMAS"),
     ("admin@tbia.test", "Ola Admin", "admin", False, None),
 ]
 # Demo emails from before the review queue was retired, renamed in this order

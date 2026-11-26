@@ -78,11 +78,14 @@ export function StatusPill({ status, row }: {
   row?: { status: string; is_current?: boolean; verified_at?: string | null };
 }) {
   const { t: tr } = useTranslation();
-  const s = contributionState(row ?? { status: status ?? "posted" });
+  // A bare status (a count tile) says nothing about whether the row is shown,
+  // so it reads as the status itself — never as the "not adopted" state.
+  const s = row ? contributionState(row) : null;
+  const tone = s ? STATE_TONE[s] : status === "posted" ? t.accent : t.fgSubtle;
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: t.fg }}>
-      <span style={{ width: 6, height: 6, borderRadius: 3, background: STATE_TONE[s] }} />
-      {stateLabel(tr, s)}
+      <span style={{ width: 6, height: 6, borderRadius: 3, background: tone }} />
+      {s ? stateLabel(tr, s) : tr(`status.${status ?? "posted"}`)}
     </span>
   );
 }

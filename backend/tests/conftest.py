@@ -197,7 +197,7 @@ def client():
     from app.seed_sampling_events import populate as populate_events
 
     seed()  # demo users
-    # The demo curator speaks for HAST, which the fixture store does not hold;
+    # The demo curator speaks for BRMAS, which the fixture store does not hold;
     # point it at the fixture's own institution (both datasets are discovered
     # under TEST) so verification has something in scope.
     from app.db import SessionLocal

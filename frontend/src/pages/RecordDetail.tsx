@@ -229,7 +229,7 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
               || r.scientific_name
               || <span style={{ color: t.danger }}>{tr("facet.missing_identification")}</span>}</i>
             <span style={{ color: t.fgMuted, fontSize: 13, fontWeight: 400 }}> {r.name_author}</span>
-            {enrich["annotationScientificName"] && (
+            {(enrich["annotationScientificName"] || r.field_states?.["annotationScientificName"]?.basis === "disputed") && (
               <span style={{ marginLeft: 8, verticalAlign: "middle" }}>
                 <FieldStateBadge state={r.field_states?.["annotationScientificName"]} />
               </span>
@@ -304,18 +304,18 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
           <Section title={tr("detail.event")}>
             <CollectorField recordedBy={r.recorded_by as string} />
             <Field k={tr("col.date")} v={r.standard_date} missing={!r.has_date}
-              verbatim={r.event_date as string} ann={enrich["eventDate"]} />
+              verbatim={r.event_date as string} ann={enrich["eventDate"]} of={["eventDate"]} />
             <Field k={tr("col.county")} v={[r.county, r.municipality].filter(Boolean).join(" ")}
-              ann={enrich["annotationCounty"] || enrich["annotationMunicipality"]} />
-            <Field k={tr("col.locality")} v={r.locality} ann={enrich["locality"]} />
+              ann={enrich["annotationCounty"] || enrich["annotationMunicipality"]} of={["annotationCounty", "annotationMunicipality"]} />
+            <Field k={tr("col.locality")} v={r.locality} ann={enrich["locality"]} of={["locality"]} />
             <Field k={tr("detail.coordinates")}
               v={r.has_coordinates ? `${r.standard_latitude}, ${r.standard_longitude}` : null} missing={!r.has_coordinates}
               verbatim={[r.verbatim_latitude, r.verbatim_longitude].filter(Boolean).join(", ") || undefined}
-              ann={coordinateAnnotation(enrich)} />
+              ann={coordinateAnnotation(enrich)} of={COORD_FIELDS} />
           </Section>
           <Section title={tr("detail.record")}>
             <Field k="basisOfRecord" v={r.basis_of_record as string} mono />
-            <Field k="typeStatus" v={r.type_status as string} mono ann={enrich["typeStatus"]} />
+            <Field k="typeStatus" v={r.type_status as string} mono ann={enrich["typeStatus"]} of={["typeStatus"]} />
             <Field k="preservation" v={r.preservation as string} />
             <Field k="license" v={r.license as string} mono />
           </Section>
@@ -475,12 +475,17 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Field({ k, v, mono, missing, verbatim, ann }: {
+function Field({ k, v, mono, missing, verbatim, ann, of }: {
   k: string; v: unknown; mono?: boolean; missing?: boolean; verbatim?: string;
   /** An annotation to show in place of the provider's value — see `Enriched`. */
   ann?: Enrichment;
+  /** The annotation field(s) this row answers. With no shown value, a disputed
+   *  one still says so — otherwise contested and untouched would look alike. */
+  of?: string[];
 }) {
   const { t: tr } = useTranslation();
+  const states = useContext(FieldStates);
+  const disputed = !ann && of?.map((f) => states[f]).find((st) => st?.basis === "disputed");
   const has = v != null && v !== "";
   // A filled gap stops being a gap: the red rule marks what still needs work,
   // and leaving it on a field somebody has just answered would say the
@@ -494,6 +499,7 @@ function Field({ k, v, mono, missing, verbatim, ann }: {
           ? <Enriched a={ann} original={v} mono={mono} />
           : has ? String(v) : <span style={{ color: t.danger, fontSize: 11 }}>{tr("detail.missing")}</span>}
         {!has && !ann && verbatim && <span style={{ color: t.warn, fontSize: 10, marginLeft: 6 }}>verbatim: {verbatim}</span>}
+        {disputed && <span style={{ marginLeft: 6 }}><FieldStateBadge state={disputed} /></span>}
       </span>
     </div>
   );
@@ -586,6 +592,11 @@ function enrichments(annotations: OccurrenceDetail["annotations"],
  *  shows, because half a georeference is what a contributor may have had. The
  *  decimal fields are preferred over the verbatim ones: they are what the
  *  provider's own `standard_latitude/longitude` would be replaced by. */
+const COORD_FIELDS = [
+  "annotationLatitudeDecimal", "annotationLongitudeDecimal", "annotationLatitudeDMS",
+  "annotationLongitudeDMS", "verbatimLatitude", "verbatimLongitude",
+];
+
 function coordinateAnnotation(e: Record<string, Enrichment>): Enrichment | undefined {
   const lat = e["annotationLatitudeDecimal"] || e["annotationLatitudeDMS"] || e["verbatimLatitude"];
   const lon = e["annotationLongitudeDecimal"] || e["annotationLongitudeDMS"] || e["verbatimLongitude"];
