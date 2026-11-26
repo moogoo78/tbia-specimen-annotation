@@ -1,5 +1,11 @@
-"""Provider feedback loop: export accepted/merged annotation *deltas* for a
-dataset, joined against the occurrence record, as JSON or DwC-style CSV.
+"""Provider feedback loop: export each field's **shown value** — verified by
+the institution's curator, or else the community's (`app/consensus.py`) — as
+*deltas* for a dataset, joined against the occurrence record, as JSON or
+DwC-style CSV. One row per (record, field); `basis` says which of the two it is,
+so a provider can take only verified values (`basis=verified`) or all of them.
+
+Only a curator of the dataset's own institution, or an admin, may export it
+(`curation.require_dataset`).
 
 Primary path uses DuckDB's ATTACHed SQLite (one federated join). Falls back to
 a Python-side join if the attach is unavailable.
@@ -24,7 +30,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import auth, duck
+from .. import auth, curation, duck
 from ..db import get_session
 from ..models import LICENSE_URIS, Annotation, Identification, User
 
@@ -36,7 +42,7 @@ EXPORT_COLUMNS = [
     # The first used to ship as `occurrence_id`, which a provider would read as
     # the second and match nothing, or the wrong records, with.
     "annotation_id", "tbia_id", "occurrenceID", "catalogNumber", "scientific_name",
-    "field", "original_value", "proposed_value", "status", "contributor", "reviewed_at",
+    "field", "original_value", "proposed_value", "basis", "contributor", "verified_at",
     # The terms each delta is released under. Both forms: the SPDX id the
     # platform stores, and the deed URI DwC's `license` wants. A provider
     # deciding whether it may republish a value is the reason this export
@@ -55,28 +61,56 @@ EXPORT_COLUMNS = [
 # makes the attribution checkable against an iD.
 
 
-async def _rows_federated(dataset_name: str, statuses: list[str]) -> list[dict]:
-    placeholders = ", ".join(["?"] * len(statuses))
+BASES = ("all", "verified")
+
+
+def _shown(rows: list[dict], key: str) -> list[dict]:
+    """One row per record × `key`: the verified row, else the newest current.
+
+    `is_current` is on every row carrying the shown value (each supporter's),
+    so a field with three agreeing contributors has three; the provider needs
+    the value once. Both query paths order verified-first, newest-first, and
+    this keeps the first of each group, so the two cannot pick differently."""
+    seen, out = set(), []
+    for r in rows:
+        k = (r["tbia_id"], r.get(key))
+        if k not in seen:
+            seen.add(k)
+            out.append(r)
+    return out
+
+
+def _basis(r: dict) -> dict:
+    r["basis"] = "verified" if r.get("verified_at") else "consensus"
+    return r
+
+
+async def _rows_federated(dataset_name: str, only_verified: bool) -> list[dict]:
     sql = f"""
         SELECT a.id AS annotation_id, a.occurrence_id AS tbia_id,
                o.occurrence_id AS "occurrenceID", o.catalog_number AS "catalogNumber",
                o.scientific_name, a.field, a.original_value, a.proposed_value,
-               a.status, u.display_name AS contributor, a.reviewed_at, a.license
+               u.display_name AS contributor, a.verified_at, a.license
         FROM ann.annotations a
         JOIN occurrence o ON o.id = a.occurrence_id
         LEFT JOIN ann.users u ON u.id = a.contributor_id
-        WHERE a.dataset_name = ? AND a.status IN ({placeholders})
-        ORDER BY a.reviewed_at DESC NULLS LAST, a.id DESC
+        WHERE a.dataset_name = ? AND a.status = 'posted' AND CAST(a.is_current AS INTEGER) = 1
+              {"AND a.verified_at IS NOT NULL" if only_verified else ""}
+        ORDER BY a.occurrence_id, a.field, a.verified_at DESC NULLS LAST, a.created DESC, a.id DESC
     """
-    return await duck.query(sql, [dataset_name, *statuses])
+    return await duck.query(sql, [dataset_name])
 
 
-def _rows_python(db: Session, dataset_name: str, statuses: list[str]) -> list[dict]:
+def _rows_python(db: Session, dataset_name: str, only_verified: bool) -> list[dict]:
+    conds = [Annotation.dataset_name == dataset_name, Annotation.status == "posted",
+             Annotation.is_current.is_(True)]
+    if only_verified:
+        conds.append(Annotation.verified_at.is_not(None))
     anns = db.execute(
-        select(Annotation).where(
-            Annotation.dataset_name == dataset_name,
-            Annotation.status.in_(statuses),
-        )
+        select(Annotation).where(*conds).order_by(
+            Annotation.occurrence_id, Annotation.field,
+            Annotation.verified_at.desc().nulls_last(), Annotation.created.desc(),
+            Annotation.id.desc())
     ).scalars().all()
     out = []
     for a in anns:
@@ -95,9 +129,8 @@ def _rows_python(db: Session, dataset_name: str, statuses: list[str]) -> list[di
             "field": a.field,
             "original_value": a.original_value,
             "proposed_value": a.proposed_value,
-            "status": a.status,
             "contributor": u.display_name if u else None,
-            "reviewed_at": a.reviewed_at.isoformat() if a.reviewed_at else None,
+            "verified_at": a.verified_at.isoformat() if a.verified_at else None,
             "license": a.license,
         })
     return out
@@ -117,17 +150,18 @@ def _with_license_uri(rows: list[dict]) -> list[dict]:
 @router.get("/provider")
 async def export_provider(
     dataset_name: str,
-    statuses: str = "accepted,merged",
+    basis: str = Query(default="all", pattern="^(all|verified)$"),
     format: str = Query(default="json", pattern="^(json|csv)$"),
     db: Session = Depends(get_session),
-    user: User = Depends(auth.require_role("reviewer")),
+    user: User = Depends(auth.current_user),
 ):
-    status_list = [s.strip() for s in statuses.split(",") if s.strip()]
+    await curation.require_dataset(user, dataset_name)
+    only = basis == "verified"
     if duck.annotations_attached():
-        rows = await _rows_federated(dataset_name, status_list)
+        rows = await _rows_federated(dataset_name, only)
     else:
-        rows = _rows_python(db, dataset_name, status_list)
-    rows = _with_license_uri(rows)
+        rows = _rows_python(db, dataset_name, only)
+    rows = _with_license_uri([_basis(r) for r in _shown(rows, "field")])
 
     if format == "json":
         return {"dataset_name": dataset_name, "count": len(rows), "deltas": rows}
@@ -156,7 +190,7 @@ IDENT_EXPORT_COLUMNS = [
     "identifiedBy", "identifiedByID", "dateIdentified",
     "identificationReferences", "identificationRemarks",
     "scientificNameID", "nameAccordingTo",
-    "status", "contributor", "reviewed_at", "license", "license_uri",
+    "basis", "contributor", "verified_at", "license", "license_uri",
 ]
 
 # Our column -> DwC term, for the identification's own fields.
@@ -175,29 +209,32 @@ _IDENT_DWC = {
 }
 
 
-async def _ident_rows_federated(dataset_name: str, statuses: list[str]) -> list[dict]:
-    placeholders = ", ".join(["?"] * len(statuses))
+async def _ident_rows_federated(dataset_name: str, only_verified: bool) -> list[dict]:
     cols = ", ".join(f'i.{c} AS "{d}"' for c, d in _IDENT_DWC.items())
     sql = f"""
         SELECT i.id AS identification_id, i.occurrence_id AS tbia_id,
                o.occurrence_id AS "occurrenceID", o.catalog_number AS "catalogNumber",
                {cols},
-               i.status, u.display_name AS contributor, i.reviewed_at, i.license
+               u.display_name AS contributor, i.verified_at, i.license
         FROM ann.identifications i
         JOIN occurrence o ON o.id = i.occurrence_id
         LEFT JOIN ann.users u ON u.id = i.contributor_id
-        WHERE i.dataset_name = ? AND i.status IN ({placeholders})
-        ORDER BY i.reviewed_at DESC NULLS LAST, i.id DESC
+        WHERE i.dataset_name = ? AND i.status = 'posted' AND CAST(i.is_current AS INTEGER) = 1
+              {"AND i.verified_at IS NOT NULL" if only_verified else ""}
+        ORDER BY i.occurrence_id, i.verified_at DESC NULLS LAST, i.created DESC, i.id DESC
     """
-    return await duck.query(sql, [dataset_name, *statuses])
+    return await duck.query(sql, [dataset_name])
 
 
-def _ident_rows_python(db: Session, dataset_name: str, statuses: list[str]) -> list[dict]:
+def _ident_rows_python(db: Session, dataset_name: str, only_verified: bool) -> list[dict]:
+    conds = [Identification.dataset_name == dataset_name, Identification.status == "posted",
+             Identification.is_current.is_(True)]
+    if only_verified:
+        conds.append(Identification.verified_at.is_not(None))
     idents = db.execute(
-        select(Identification).where(
-            Identification.dataset_name == dataset_name,
-            Identification.status.in_(statuses),
-        )
+        select(Identification).where(*conds).order_by(
+            Identification.occurrence_id, Identification.verified_at.desc().nulls_last(),
+            Identification.created.desc(), Identification.id.desc())
     ).scalars().all()
     out = []
     for i in idents:
@@ -210,9 +247,8 @@ def _ident_rows_python(db: Session, dataset_name: str, statuses: list[str]) -> l
             "tbia_id": i.occurrence_id,
             "occurrenceID": occ.get("occurrence_id"),
             "catalogNumber": occ.get("catalog_number"),
-            "status": i.status,
             "contributor": u.display_name if u else None,
-            "reviewed_at": i.reviewed_at.isoformat() if i.reviewed_at else None,
+            "verified_at": i.verified_at.isoformat() if i.verified_at else None,
             "license": i.license,
         }
         row.update({d: getattr(i, c) for c, d in _IDENT_DWC.items()})
@@ -223,17 +259,19 @@ def _ident_rows_python(db: Session, dataset_name: str, statuses: list[str]) -> l
 @router.get("/identifications")
 async def export_identifications(
     dataset_name: str,
-    statuses: str = "accepted,merged",
+    basis: str = Query(default="all", pattern="^(all|verified)$"),
     format: str = Query(default="json", pattern="^(json|csv)$"),
     db: Session = Depends(get_session),
-    user: User = Depends(auth.require_role("reviewer")),
+    user: User = Depends(auth.current_user),
 ):
-    status_list = [s.strip() for s in statuses.split(",") if s.strip()]
+    """The record's current determination, one row per record."""
+    await curation.require_dataset(user, dataset_name)
+    only = basis == "verified"
     if duck.annotations_attached():
-        rows = await _ident_rows_federated(dataset_name, status_list)
+        rows = await _ident_rows_federated(dataset_name, only)
     else:
-        rows = _ident_rows_python(db, dataset_name, status_list)
-    rows = _with_license_uri(rows)
+        rows = _ident_rows_python(db, dataset_name, only)
+    rows = _with_license_uri([_basis(r) for r in _shown(rows, "__one__")])
 
     if format == "json":
         return {"dataset_name": dataset_name, "count": len(rows), "identifications": rows}

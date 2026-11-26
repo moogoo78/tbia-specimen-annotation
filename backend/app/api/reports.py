@@ -1,5 +1,5 @@
 """Per-institution annotation report — what a data provider reads to see what
-the community has done to its records, and where a reviewer works through it.
+the community has done to its records, and where its curator verifies them.
 
 **An institution is a registry code, and annotations do not know it.** A row in
 `annotations` carries `occurrence_id` + `dataset_name`; the institution is
@@ -18,7 +18,13 @@ computed once, in Python, from those rows, so the two cannot disagree.
 publication", never "no contributor". The per-record detail is not here — the
 page reads `GET /api/occurrences/{id}`, which already carries the images and the
 annotation history, so there is one definition of "a record with its
-annotations". Review actions are the existing `PATCH /api/annotations/{id}`.
+annotations". Verifying is `POST /api/annotations/{id}/verify`.
+
+**Each row is reported by its state**, derived from the community model
+(`app/consensus.py`): `verified` (a curator's), `consensus` (the community
+value, not yet verified — the curator's work queue), `other` (a posted value
+that is not the shown one: outvoted, disputed, or superseded by its author's
+later post), `withdrawn`.
 """
 
 from __future__ import annotations
@@ -34,17 +40,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy import select
 
-from .. import auth, duck, search
+from .. import auth, curation, duck, search
 from ..db import SessionLocal
-from ..models import LICENSE_URIS, STATUSES, Annotation, User, public_name
+from ..models import LICENSE_URIS, Annotation, User, public_name
 from ..search import parse_media
 from .occurrences import load_registry
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
-SECTIONS = ("institutions", "aggregators")
 # Everything a report may show: all statuses but the private one.
-REPORT_STATUSES = tuple(s for s in STATUSES if s != "draft")
+VISIBLE = ("posted", "withdrawn")
+STATES = ("verified", "consensus", "other", "withdrawn")
 
 _OCC_COLS = ("tbia_dataset_id", "dataset_name", "catalog_number", "scientific_name",
              "associated_media")
@@ -54,35 +60,42 @@ _OCC_COLS = ("tbia_dataset_id", "dataset_name", "catalog_number", "scientific_na
 _SOURCE_ID = "occurrence_id AS source_occurrence_id"
 # Carried for the export; the public views build their payloads field by field
 # and never pass these through.
-_ANN_EXTRA = ("original_value", "proposed_value", "reviewed_at", "license")
+_ANN_EXTRA = ("original_value", "proposed_value", "verified_at", "is_current", "license")
 
 
 # ── which datasets an institution is ────────────────────────────────────────
 
-def _sources(reg: dict) -> list[dict[str, Any]]:
-    out = []
-    for kind in SECTIONS:
-        for code, ent in (reg.get(kind) or {}).items():
-            out.append({"kind": kind, "code": code, "name": ent.get("name") or code,
-                        "datasets": ent.get("datasets") or {}})
-    return out
+_sources = curation.sources
 
 
 def _resolve(reg: dict, key: str) -> dict[str, Any]:
-    """`NMNS` or `institutions:NMNS`. A bare code prefers the institutions
-    section, which is the curated one, over a discovered aggregator."""
-    kind, _, code = key.rpartition(":")
-    for src in _sources(reg):
-        if src["code"] == code and (not kind or src["kind"] == kind):
-            return src
-    raise HTTPException(status_code=404, detail=f"Unknown institution {key!r}")
+    """`NMNS` or `institutions:NMNS` (curation.find_source), or a 404."""
+    src = curation.find_source(reg, key)
+    if src is None:
+        raise HTTPException(status_code=404, detail=f"Unknown institution {key!r}")
+    return src
 
 
 # ── the flat rows every view is computed from ───────────────────────────────
 
+def _state(r: dict[str, Any]) -> str:
+    if r["status"] == "withdrawn":
+        return "withdrawn"
+    if r.get("verified_at") is not None:
+        return "verified"
+    return "consensus" if r.get("is_current") else "other"
+
+
+def _with_state(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for r in rows:
+        r["is_current"] = bool(r.get("is_current"))
+        r["state"] = _state(r)
+    return rows
+
+
 async def _rows_federated(dataset_ids: list[str] | None) -> list[dict[str, Any]]:
-    placeholders = ", ".join(["?"] * len(REPORT_STATUSES))
-    params: list[Any] = list(REPORT_STATUSES)
+    placeholders = ", ".join(["?"] * len(VISIBLE))
+    params: list[Any] = list(VISIBLE)
     where = f"a.status IN ({placeholders})"
     if dataset_ids is not None:
         if not dataset_ids:
@@ -107,7 +120,7 @@ async def _rows_python(dataset_ids: list[str] | None) -> list[dict[str, Any]]:
             select(Annotation.id, Annotation.occurrence_id, Annotation.field,
                    Annotation.status, Annotation.contributor_id, Annotation.modified,
                    *(getattr(Annotation, c) for c in _ANN_EXTRA))
-            .where(Annotation.status.in_(REPORT_STATUSES))
+            .where(Annotation.status.in_(VISIBLE))
         ).all()
     rows = [dict(r._mapping) for r in anns]
     ids = sorted({r["occurrence_id"] for r in rows})
@@ -133,8 +146,8 @@ async def _rows_python(dataset_ids: list[str] | None) -> list[dict[str, Any]]:
 
 async def _rows(dataset_ids: list[str] | None) -> list[dict[str, Any]]:
     if duck.annotations_attached():
-        return await _rows_federated(dataset_ids)
-    return await _rows_python(dataset_ids)
+        return _with_state(await _rows_federated(dataset_ids))
+    return _with_state(await _rows_python(dataset_ids))
 
 
 def _iso(v: Any) -> str | None:
@@ -143,9 +156,9 @@ def _iso(v: Any) -> str | None:
     return v.isoformat() if hasattr(v, "isoformat") else str(v)
 
 
-def _status_counts(rows: list[dict]) -> dict[str, int]:
-    c = Counter(r["status"] for r in rows)
-    out = {s: c.get(s, 0) for s in REPORT_STATUSES}
+def _state_counts(rows: list[dict]) -> dict[str, int]:
+    c = Counter(r["state"] for r in rows)
+    out = {s: c.get(s, 0) for s in STATES}
     out["total"] = len(rows)
     return out
 
@@ -158,10 +171,10 @@ def _contributor_names(ids: set[int]) -> dict[int, str | None]:
         return {u.id: public_name(u) for u in users}
 
 
-def _filter(rows: list[dict], status: str | None, field: str | None,
+def _filter(rows: list[dict], state: str | None, field: str | None,
             dataset: str | None) -> list[dict]:
     return [r for r in rows
-            if (not status or r["status"] == status)
+            if (not state or r["state"] == state)
             and (not field or r["field"] == field)
             and (not dataset or r["tbia_dataset_id"] == dataset)]
 
@@ -185,7 +198,7 @@ async def report_index():
             "kind": src["kind"], "code": src["code"], "name": src["name"],
             "n_annotations": len(mine),
             "n_records": len({r["occurrence_id"] for r in mine}),
-            "by_status": _status_counts(mine),
+            "by_state": _state_counts(mine),
         })
     out.sort(key=lambda x: (-x["n_annotations"], x["kind"], x["code"]))
     return {"items": out}
@@ -205,7 +218,7 @@ async def report_summary(code: str):
     for r in rows:
         fields[r["field"]].append(r)
     by_field = sorted(
-        ({"field": f, **_status_counts(rs)} for f, rs in fields.items()),
+        ({"field": f, **_state_counts(rs)} for f, rs in fields.items()),
         key=lambda x: (-x["total"], x["field"]),
     )
 
@@ -217,7 +230,7 @@ async def report_summary(code: str):
             "tbia_dataset_id": did,
             "dataset_name": (src["datasets"].get(did) or {}).get("name") or rs[0]["dataset_name"],
             "n_records": len({r["occurrence_id"] for r in rs}),
-            **_status_counts(rs),
+            **_state_counts(rs),
         } for did, rs in ds_rows.items()),
         key=lambda x: (-x["total"], x["tbia_dataset_id"] or ""),
     )
@@ -234,10 +247,11 @@ async def report_summary(code: str):
         "kind": src["kind"], "code": src["code"], "name": src["name"],
         "n_datasets": len(src["datasets"]),
         "n_records": len(by_record),
-        "n_records_pending": sum(
-            1 for rs in by_record.values() if any(r["status"] == "submitted" for r in rs)
+        # Records with a community value no curator has verified yet.
+        "n_records_unverified": sum(
+            1 for rs in by_record.values() if any(r["state"] == "consensus" for r in rs)
         ),
-        "by_status": _status_counts(rows),
+        "by_state": _state_counts(rows),
         "by_field": by_field,
         "by_dataset": by_dataset,
         "contributors": contributors,
@@ -248,7 +262,7 @@ async def report_summary(code: str):
 @router.get("/institutions/{code}/records")
 async def report_records(
     code: str,
-    status: str | None = None,
+    state: str | None = None,
     field: str | None = None,
     tbia_dataset_id: str | None = None,
     limit: int = Query(default=50, le=200),
@@ -256,14 +270,14 @@ async def report_records(
 ):
     """Annotated records, one row each. A record is listed when any of its
     annotations matches the filters, and its row counts only those that do —
-    so the chips say why it is on the list. Records still awaiting review come
-    first, then the most recently touched."""
-    if status and status not in REPORT_STATUSES:
-        raise HTTPException(status_code=400,
-                            detail=f"status must be one of {', '.join(REPORT_STATUSES)}")
+    so the chips say why it is on the list. Records with an unverified
+    community value come first (the curator's queue), then the most recently
+    touched."""
+    if state and state not in STATES:
+        raise HTTPException(status_code=400, detail=f"state must be one of {', '.join(STATES)}")
     reg = await load_registry()
     src = _resolve(reg, code)
-    rows = _filter(await _rows(list(src["datasets"])), status, field, tbia_dataset_id)
+    rows = _filter(await _rows(list(src["datasets"])), state, field, tbia_dataset_id)
 
     grouped: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
@@ -274,7 +288,7 @@ async def report_records(
         head = rs[0]
         media = parse_media(head["associated_media"])
         last = max((r["modified"] for r in rs if r["modified"] is not None), default=None)
-        counts = _status_counts(rs)
+        counts = _state_counts(rs)
         items.append({
             "occurrence_id": occ_id,
             "catalog_number": head["catalog_number"],
@@ -285,16 +299,16 @@ async def report_records(
             "thumbnail": media[0] if media else None,
             "n_media": len(media),
             "n_annotations": len(rs),
-            "by_status": counts,
+            "by_state": counts,
             "fields": sorted({r["field"] for r in rs}),
             "last_modified": _iso(last),
             "_last": last,
         })
-    # Newest first, then a stable pass putting pending records on top. The id
-    # pass first so ties come out the same from either query path.
+    # Newest first, then a stable pass putting unverified records on top. The
+    # id pass first so ties come out the same from either query path.
     items.sort(key=lambda x: x["occurrence_id"])
     items.sort(key=lambda x: (x["_last"] is not None, x["_last"] or 0), reverse=True)
-    items.sort(key=lambda x: x["by_status"]["submitted"] == 0)
+    items.sort(key=lambda x: x["by_state"]["consensus"] == 0)
     for it in items:
         del it["_last"]
     return {"total": len(items), "items": items[offset:offset + limit],
@@ -310,8 +324,8 @@ async def report_records(
 EXPORT_COLUMNS = [
     "annotation_id", "tbia_id", "occurrenceID", "catalogNumber",
     "tbia_dataset_id", "dataset_name", "scientific_name",
-    "field", "original_value", "proposed_value", "status",
-    "contributor", "contributor_orcid", "modified", "reviewed_at",
+    "field", "original_value", "proposed_value", "state",
+    "contributor", "contributor_orcid", "modified", "verified_at",
     "license", "license_uri",
 ]
 
@@ -327,12 +341,13 @@ def _contributors_verified(ids: set[int]) -> dict[int, tuple[str | None, str | N
 @router.get("/institutions/{code}/export")
 async def report_export(
     code: str,
-    user: User = Depends(auth.require_role("reviewer")),
+    user: User = Depends(auth.current_user),
 ):
     """Every non-draft annotation on the institution's records, one row each,
-    as CSV — the institution-wide counterpart of `/api/export/provider`.
+    with its state, as CSV — the institution-wide counterpart of
+    `/api/export/provider` (which ships only the shown value per field).
 
-    Reviewer-only for the same reason as that export, and named the same way:
+    The institution's own curator (or an admin) only, and named the same way:
     `contributor` is the ORCID `display_name` and deliberately **not**
     `public_name` — the CC-BY terms most rows carry require attribution, and the
     iD beside it is what makes the name checkable. Which is also why this route
@@ -343,6 +358,7 @@ async def report_export(
     ANSI code page."""
     reg = await load_registry()
     src = _resolve(reg, code)
+    await curation.require_institution(user, src["code"])
     rows = await _rows(list(src["datasets"]))
     rows.sort(key=lambda r: (r["tbia_dataset_id"] or "", r["occurrence_id"], r["id"]))
     people = _contributors_verified({r["contributor_id"] for r in rows})
@@ -364,11 +380,11 @@ async def report_export(
             "field": r["field"],
             "original_value": r["original_value"],
             "proposed_value": r["proposed_value"],
-            "status": r["status"],
+            "state": r["state"],
             "contributor": name,
             "contributor_orcid": orcid,
             "modified": _iso(r["modified"]),
-            "reviewed_at": _iso(r["reviewed_at"]),
+            "verified_at": _iso(r["verified_at"]),
             "license": r["license"],
             "license_uri": LICENSE_URIS.get(r["license"] or ""),
         })

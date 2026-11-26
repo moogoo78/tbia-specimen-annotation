@@ -38,8 +38,8 @@ def test_admin_grants_and_withdraws(client, made):
     try:
         res = client.patch(f"/api/admin/users/{rid}", headers=adm, json={"is_identifier": True})
         assert res.status_code == 200 and res.json()["is_identifier"] is True
-        # Reviewer and identifier at once: the flag sits beside the role.
-        assert res.json()["role"] == "reviewer"
+        # Curator and identifier at once: the flag sits beside the role.
+        assert res.json()["role"] == "curator"
         ok = _post(client, REVIEWER)
         assert ok.status_code == 200, ok.text
         made.append(ok.json()["id"])
@@ -66,7 +66,7 @@ def test_list_filters(client):
     adm = auth_header(client, ADMIN)
     rows = client.get("/api/admin/users?identifiers=true", headers=adm).json()["items"]
     assert [u["email"] for u in rows] == [CURATOR]
-    rows = client.get("/api/admin/users?q=Rex", headers=adm).json()["items"]
+    rows = client.get("/api/admin/users?q=Cai", headers=adm).json()["items"]
     assert [u["email"] for u in rows] == [REVIEWER]
     assert client.patch("/api/admin/users/999999", headers=adm,
                         json={"is_identifier": True}).status_code == 404
@@ -87,14 +87,11 @@ def test_list_carries_counts_and_sorts(client, made):
     top = rows[0]
     # Most identifications first.
     assert top["email"] == CURATOR and top["n_identifications"] >= 1
-    before = top["n_identifications"]
-    client.patch(f"/api/identifications/{sub['id']}", headers=auth_header(client, REVIEWER),
-                 json={"status": "accepted"})
-    top = client.get("/api/admin/users?sort=identifications", headers=adm).json()["items"][0]
-    assert top["n_identifications"] == before and top["n_identifications_accepted"] >= 1
+    # Posted and the record's only determination by them: current at once.
+    assert top["n_identifications_current"] >= 1
     names = [u["display_name"] for u in client.get("/api/admin/users?sort=-name", headers=adm).json()["items"]]
     assert names == sorted(names, key=str.lower, reverse=True)
-    assert client.get("/api/admin/users?role=reviewer", headers=adm).json()["total"] == 1
+    assert client.get("/api/admin/users?role=curator", headers=adm).json()["total"] == 1
     assert client.get("/api/admin/users?sort=bogus", headers=adm).status_code == 422
 
 
@@ -106,7 +103,7 @@ def test_detail(client, made):
     uid = _user_id(client, CURATOR)
     d = client.get(f"/api/admin/users/{uid}", headers=adm).json()
     assert d["user"]["email"] == CURATOR and d["user"]["is_identifier"] is True
-    assert d["identifications_by_status"].get("submitted", 0) >= 1
+    assert d["identifications_by_status"].get("posted", 0) >= 1
     assert any(i["id"] == sub["id"] for i in d["recent_identifications"])
     assert client.get(f"/api/admin/users/{uid}", headers=cur).status_code == 403
     assert client.get("/api/admin/users/999999", headers=adm).status_code == 404
@@ -119,3 +116,27 @@ def test_sign_in_is_stamped(client, monkeypatch):
     adm = auth_header(client, ADMIN)
     u = client.get(f"/api/admin/users/{_user_id(client, REVIEWER)}", headers=adm).json()["user"]
     assert u["last_login_at"] is not None
+
+
+def test_admin_sets_role_and_institution(client):
+    """The curator role is an institution account: the admin links it to a
+    registry code, which must exist, and cannot change their own role."""
+    adm = auth_header(client, ADMIN)
+    uid = _user_id(client, CURATOR)
+    try:
+        res = client.patch(f"/api/admin/users/{uid}", headers=adm,
+                           json={"role": "curator", "institution_code": "TEST"})
+        assert res.status_code == 200, res.text
+        assert res.json()["role"] == "curator" and res.json()["institution_code"] == "TEST"
+        assert client.patch(f"/api/admin/users/{uid}", headers=adm,
+                            json={"institution_code": "NOPE"}).status_code == 400
+        assert client.patch(f"/api/admin/users/{uid}", headers=adm,
+                            json={"role": "reviewer"}).status_code == 400
+        cleared = client.patch(f"/api/admin/users/{uid}", headers=adm, json={"institution_code": ""})
+        assert cleared.json()["institution_code"] is None
+        me = _user_id(client, ADMIN)
+        assert client.patch(f"/api/admin/users/{me}", headers=adm,
+                            json={"role": "contributor"}).status_code == 400
+    finally:
+        client.patch(f"/api/admin/users/{uid}", headers=adm,
+                     json={"role": "contributor", "institution_code": ""})

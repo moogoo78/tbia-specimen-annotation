@@ -24,21 +24,24 @@ from . import duck
 from .search import CATALOG_REF_COL
 from .models import Annotation
 
-#: Reviewed into the provider export. "Accepted" on screen means both.
-ACCEPTED = ("accepted", "merged")
+#: What counts as someone's contributed work: what they posted and still stand
+#: behind. Drafts are private; withdrawn values were taken back.
+COUNTED = "posted"
 
 
 def count_columns() -> tuple[Any, Any, Any]:
-    """``(n_submitted, n_accepted, n_records)`` as labelled aggregate columns.
+    """``(n_posted, n_current, n_records)`` as labelled aggregate columns.
 
-    A volunteer who fills eight fields on one specimen and one who improves eight
-    specimens both show their real shape, which is why records is counted
-    separately from rows. Drafts are private working state and are excluded by
-    every caller's WHERE clause, not here.
+    ``n_current`` is the posts that carry their field's shown value — verified,
+    or the community's (``consensus.py``) — which is what the ranking credits:
+    work the record now shows, not merely work typed in. A volunteer who fills
+    eight fields on one specimen and one who improves eight specimens both show
+    their real shape, which is why records is counted separately from rows.
+    Callers restrict to ``status == COUNTED`` in their WHERE clause.
     """
     return (
-        func.count().label("n_submitted"),
-        func.count().filter(Annotation.status.in_(ACCEPTED)).label("n_accepted"),
+        func.count().label("n_posted"),
+        func.count().filter(Annotation.is_current.is_(True)).label("n_current"),
         func.count(distinct(Annotation.occurrence_id)).label("n_records"),
     )
 
@@ -50,18 +53,18 @@ def summary_for(db: Session, user_id: int) -> dict[str, Any] | None:
     annotated has nothing to show, and inventing a page of zeroes for it would
     turn the user table into a directory of people.
     """
-    n_submitted, n_accepted, n_records = count_columns()
+    n_posted, n_current, n_records = count_columns()
     row = db.execute(
-        select(n_submitted, n_accepted, n_records,
+        select(n_posted, n_current, n_records,
                func.min(Annotation.created).label("first"),
                func.max(Annotation.created).label("last"))
-        .where(Annotation.contributor_id == user_id, Annotation.status != "draft")
+        .where(Annotation.contributor_id == user_id, Annotation.status == COUNTED)
     ).one()
-    if not row.n_submitted:
+    if not row.n_posted:
         return None
     return {
-        "n_submitted": row.n_submitted,
-        "n_accepted": row.n_accepted,
+        "n_posted": row.n_posted,
+        "n_current": row.n_current,
         "n_records": row.n_records,
         "first": row.first.isoformat() if row.first else None,
         "last": row.last.isoformat() if row.last else None,

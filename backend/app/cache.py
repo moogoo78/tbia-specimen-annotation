@@ -71,7 +71,7 @@ STATIC_ROUTES = frozenset({
 
 # Cacheable briefly: correct now, but moves as people annotate. A minute of
 # staleness on the leaderboard is invisible; an hour would look broken to
-# someone who just had work accepted.
+# someone whose value just became the shown one.
 LIVE_ROUTES = frozenset({
     "/api/volunteers",
     # A contributor's public page. Same tier as the board it is opened from:

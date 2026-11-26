@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from . import consensus
 from .db import SessionLocal
 from .models import Identification, User, public_name
 
@@ -21,7 +22,8 @@ IDENT_FIELDS = (
 )
 
 
-def serialize(i: Identification, name: str | None) -> dict[str, Any]:
+def serialize(i: Identification, name: str | None,
+              disagreements: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """`name` is the *publishable* name (models.public_name): None means the
     contributor has not opted in, never that there is no contributor."""
     out: dict[str, Any] = {
@@ -35,22 +37,25 @@ def serialize(i: Identification, name: str | None) -> dict[str, Any]:
         "license": i.license,
         "contributor_id": i.contributor_id,
         "contributor_name": name,
-        "reviewed_by": i.reviewed_by,
-        "reviewed_at": i.reviewed_at.isoformat() if i.reviewed_at else None,
+        "is_current": bool(i.is_current),
+        "verified_by": i.verified_by,
+        "verified_at": i.verified_at.isoformat() if i.verified_at else None,
         "created": i.created.isoformat() if i.created else None,
         "modified": i.modified.isoformat() if i.modified else None,
     })
+    if disagreements is not None:
+        out["disagreements"] = disagreements
     return out
 
 
-def list_for_occurrence(occ_id: str) -> list[dict[str, Any]]:
-    """A record's published identifications, newest first — never its drafts.
+def history_for_occurrence(occ_id: str) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """A record's published identifications, newest first — never its (legacy)
+    drafts — and how its current determination was reached.
 
     Feeds `GET /api/occurrences/{id}`, which is unauthenticated and edge-cached,
     so a draft here would be published whatever the page rendered (see
-    `annotations_store.list_for_occurrence`). Rejected rows *are* shipped, as
-    rejected annotations are: the history is the record of review; the page
-    decides what to show as the specimen's determination."""
+    `annotations_store.history_for_occurrence`). Withdrawn rows *are* shipped:
+    the history is the record of who said what."""
     with SessionLocal() as db:
         rows = db.execute(
             select(Identification, User)
@@ -58,4 +63,14 @@ def list_for_occurrence(occ_id: str) -> list[dict[str, Any]]:
             .where(Identification.occurrence_id == occ_id, Identification.status != "draft")
             .order_by(Identification.created.desc(), Identification.id.desc())
         ).all()
-        return [serialize(i, public_name(u)) for i, u in rows]
+        named = consensus.disagreements_for(db, "identification", [i.id for i, _ in rows])
+        states = consensus.field_states(
+            "identification", [i for i, _ in rows],
+            {k: {d["user_id"] for d in v} for k, v in named.items()},
+        )
+        return ([serialize(i, public_name(u), named.get(i.id, [])) for i, u in rows],
+                states.get(consensus.IDENT_FIELD))
+
+
+def list_for_occurrence(occ_id: str) -> list[dict[str, Any]]:
+    return history_for_occurrence(occ_id)[0]

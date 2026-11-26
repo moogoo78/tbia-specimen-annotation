@@ -2,7 +2,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import auth, duck, extract, notify, pipeline, policy, search, workflow
+from .. import auth, consensus, curation, duck, extract, notify, pipeline, policy, search, workflow
 from ..annotations_store import _serialize
 from ..config import settings
 from ..contributions_store import attach_records, status_counts
@@ -16,6 +16,7 @@ from ..models import (
 from ..schemas import (
     AnnotationCreate,
     AnnotationUpdate,
+    DisagreeBody,
     ExtractPaste,
     ExtractPromptResponse,
     ExtractResponse,
@@ -28,7 +29,15 @@ from ..schemas import (
 router = APIRouter(prefix="/api", tags=["annotations"])
 
 def _out(db: Session, a: Annotation) -> dict:
-    return _serialize(a, public_name(db.get(User, a.contributor_id)))
+    named = consensus.disagreements_for(db, "annotation", [a.id])
+    return _serialize(a, public_name(db.get(User, a.contributor_id)), named.get(a.id, []))
+
+
+def _get(db: Session, ann_id: int) -> Annotation:
+    ann = db.get(Annotation, ann_id)
+    if ann is None:
+        raise HTTPException(status_code=404, detail="Annotation not found")
+    return ann
 
 
 @router.post("/occurrences/{occ_id}/extract", response_model=ExtractResponse)
@@ -237,6 +246,8 @@ async def create_annotation(
         contributor_id=user.id,
     )
     db.add(ann)
+    if ann.status == "posted":
+        consensus.recompute_row(db, "annotation", ann)
     db.commit()
     db.refresh(ann)
     return _out(db, ann)
@@ -249,12 +260,10 @@ def update_annotation(
     user: User = Depends(auth.current_user),
     db: Session = Depends(get_session),
 ):
-    ann = db.get(Annotation, ann_id)
-    if ann is None:
-        raise HTTPException(status_code=404, detail="Annotation not found")
+    ann = _get(db, ann_id)
 
-    # The rules (who may edit, relicense, review) are workflow.py's, shared
-    # with identifications so the two kinds of contribution cannot drift apart.
+    # The rules (who may edit, relicense, post, withdraw) are workflow.py's,
+    # shared with identifications so the two kinds cannot drift apart.
     if body.proposed_value is not None or body.note is not None:
         workflow.check_content_edit(ann, user)
         if body.proposed_value is not None:
@@ -265,7 +274,63 @@ def update_annotation(
         workflow.apply_license(ann, body.license, user)
     if body.status is not None:
         workflow.apply_status(ann, body.status, user)
+        consensus.recompute_row(db, "annotation", ann)
 
+    db.commit()
+    db.refresh(ann)
+    return _out(db, ann)
+
+
+@router.post("/annotations/{ann_id}/disagree")
+def disagree_annotation(
+    ann_id: int,
+    body: DisagreeBody | None = None,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_session),
+):
+    ann = _get(db, ann_id)
+    consensus.disagree(db, "annotation", ann, user, body.comment if body else None)
+    db.commit()
+    db.refresh(ann)
+    return _out(db, ann)
+
+
+@router.delete("/annotations/{ann_id}/disagree")
+def undisagree_annotation(
+    ann_id: int,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_session),
+):
+    ann = _get(db, ann_id)
+    consensus.undisagree(db, "annotation", ann, user)
+    db.commit()
+    db.refresh(ann)
+    return _out(db, ann)
+
+
+@router.post("/annotations/{ann_id}/verify")
+async def verify_annotation(
+    ann_id: int,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_session),
+):
+    ann = _get(db, ann_id)
+    await curation.require_verify(user, ann.occurrence_id)
+    consensus.verify(db, "annotation", ann, user)
+    db.commit()
+    db.refresh(ann)
+    return _out(db, ann)
+
+
+@router.delete("/annotations/{ann_id}/verify")
+async def unverify_annotation(
+    ann_id: int,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_session),
+):
+    ann = _get(db, ann_id)
+    await curation.require_verify(user, ann.occurrence_id)
+    consensus.unverify(db, "annotation", ann)
     db.commit()
     db.refresh(ann)
     return _out(db, ann)
@@ -284,7 +349,7 @@ async def list_annotations(
 ):
     # Everything except the status filter. The per-status summary is built over
     # this, so narrowing the list to one status leaves the breakdown whole --
-    # otherwise picking "accepted" would report that nothing else exists.
+    # otherwise picking "posted" would report that nothing else exists.
     base = []
     if dataset_name:
         base.append(Annotation.dataset_name == dataset_name)

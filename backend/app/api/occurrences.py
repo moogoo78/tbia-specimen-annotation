@@ -164,17 +164,17 @@ async def occurrence_detail(occ_id: str):
     if record is None:
         raise HTTPException(status_code=404, detail="Occurrence not found")
     try:
-        from ..annotations_store import latest_transcribe_request, list_for_occurrence
-        record["annotations"] = list_for_occurrence(occ_id)
+        from ..annotations_store import history_for_occurrence, latest_transcribe_request
+        record["annotations"], record["field_states"] = history_for_occurrence(occ_id)
         record["transcribe"] = latest_transcribe_request(occ_id)
     except Exception:
-        record["annotations"] = []
+        record["annotations"], record["field_states"] = [], {}
         record["transcribe"] = None
     try:
-        from ..identifications_store import list_for_occurrence as identifications_for
-        record["identifications"] = identifications_for(occ_id)
+        from ..identifications_store import history_for_occurrence as identifications_for
+        record["identifications"], record["identification_state"] = identifications_for(occ_id)
     except Exception:
-        record["identifications"] = []
+        record["identifications"], record["identification_state"] = [], None
     return record
 
 

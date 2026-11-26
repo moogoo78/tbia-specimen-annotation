@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from fastapi import Depends
 
-from ..contributions_store import ACCEPTED, count_columns  # noqa: F401  (ACCEPTED re-exported)
+from ..contributions_store import COUNTED, count_columns
 from ..db import get_session
 from ..models import Annotation, User, public_name
 
@@ -38,27 +38,28 @@ def volunteers(
     limit: int = Query(default=20, le=100),
     db: Session = Depends(get_session),
 ):
-    """Contributors ranked by accepted work.
+    """Contributors ranked by work the records now show.
 
-    Ranked on accepted+merged annotations, with submitted and distinct records
-    reported alongside — a volunteer who fills eight fields on one specimen and
-    one who improves eight specimens both show their real shape.
+    Ranked on posts carrying their field's shown value (verified or community,
+    `consensus.py`), with all posts and distinct records reported alongside — a
+    volunteer who fills eight fields on one specimen and one who improves eight
+    specimens both show their real shape.
     """
     # The same three columns a contributor's own profile selects
     # (contributions_store.count_columns), so a board row and the page it opens
     # cannot print different numbers for the same person.
-    n_submitted, n_accepted, n_records = count_columns()
+    n_posted, n_current, n_records = count_columns()
 
     stmt = (
         select(User.id, User.display_name, User.public_display_name, User.show_in_ranking,
-               n_submitted, n_accepted, n_records)
+               n_posted, n_current, n_records)
         .join(Annotation, Annotation.contributor_id == User.id)
-        # Drafts are private working state — never counted, never ranked.
-        .where(Annotation.status != "draft")
+        # Drafts are private and withdrawn values taken back — never counted.
+        .where(Annotation.status == COUNTED)
         .group_by(User.id)
-        # Ties fall through records then submitted, then id, so the order is
+        # Ties fall through records then posts, then id, so the order is
         # stable across requests rather than whatever SQLite happens to return.
-        .order_by(n_accepted.desc(), n_records.desc(), n_submitted.desc(), User.id)
+        .order_by(n_current.desc(), n_records.desc(), n_posted.desc(), User.id)
         .limit(limit)
     )
     if range == "month":
@@ -75,8 +76,8 @@ def volunteers(
                 # not leave the server for anyone who hasn't.
                 "name": public_name(r),
                 "anonymous": not r.show_in_ranking,
-                "n_submitted": r.n_submitted,
-                "n_accepted": r.n_accepted,
+                "n_posted": r.n_posted,
+                "n_current": r.n_current,
                 "n_records": r.n_records,
             }
             for i, r in enumerate(rows, 1)

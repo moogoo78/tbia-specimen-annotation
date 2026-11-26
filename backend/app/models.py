@@ -20,9 +20,16 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 # disposable). See db.py. Nothing may declare a ForeignKey across the two.
 from .db import Base, RefBase
 
-# Annotation workflow states.
-STATUSES = ("draft", "submitted", "accepted", "rejected", "merged")
-ROLES = ("contributor", "reviewer", "admin")
+# Contribution states. Nobody reviews a post: it stands when it is made, and the
+# community value of a field comes from who agrees and who disagrees
+# (app/consensus.py), with a curator's verification on top. iNaturalist's model.
+#   draft     private working state (annotations only), its author's alone
+#   posted    public, counted in the community value
+#   withdrawn its author took it back; kept in the history, counts for nothing
+STATUSES = ("draft", "posted", "withdrawn")
+# A curator is an *institution account*: it verifies values on the records of
+# the one registry institution an admin linked it to (`User.institution_code`).
+ROLES = ("contributor", "curator", "admin")
 
 # Licences a contributor may release their annotation under. Stored as SPDX
 # identifiers, which carry the *version* — "CC-BY" without one names four
@@ -74,8 +81,13 @@ class User(Base):
     # exactly as before. Only ever read through `public_name`.
     public_display_name: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20), default="contributor")
+    # The registry code (registry.json, e.g. HAST) a curator speaks for. Set by
+    # an admin with the role (api/users.py); a curator without one verifies
+    # nothing. Meaningless on any other role, and left as it was if the role
+    # changes, so a demotion and re-promotion keeps the link.
+    institution_code: Mapped[str | None] = mapped_column(String(64))
     # A flag beside the role, not a fourth role: an identifier may be a
-    # contributor or a reviewer. It is what lets someone record a determination
+    # contributor or a curator. It is what lets someone record a determination
     # (models.Identification) — transcribing a label needs no standing, saying
     # what the specimen *is* does. Granted only by an admin (api/users.py).
     is_identifier: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -165,7 +177,7 @@ class Annotation(Base):
     ai_raw: Mapped[str | None] = mapped_column(Text)  # JSON payload from extractor
 
     note: Mapped[str | None] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(16), default="submitted", index=True)
+    status: Mapped[str] = mapped_column(String(16), default="posted", index=True)
 
     # The terms this contribution is released under (see LICENSES above). Chosen
     # per annotation rather than per user, because it is a grant attached to the
@@ -178,14 +190,27 @@ class Annotation(Base):
         back_populates="annotations", foreign_keys=[contributor_id]
     )
 
+    # History of the retired review queue (accepted / rejected / merged): who
+    # reviewed it, and when. Read by the one-time migration, written by nothing.
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    # A curator's (or admin's) statement that this is the value for the field.
+    # At most one per (occurrence, field); app/consensus.py enforces it.
+    verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Derived, never set by hand: true on every row that carries the field's
+    # shown value — the verified one, or the community value — so the overlay,
+    # the export, the ranking and the reports read one column instead of each
+    # recomputing consensus. `consensus.recompute` keeps it right.
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False)
 
     created: Mapped[datetime] = mapped_column(DateTime, default=_now)
     modified: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 
 
 Index("idx_ann_occ_status", Annotation.occurrence_id, Annotation.status)
+Index("idx_ann_occ_field", Annotation.occurrence_id, Annotation.field)
 # A contributor's own page reads their rows newest-first; `contributor_id`
 # alone would still sort the whole set. `create_all` adds it to an existing
 # table at startup, so there is no migration step.
@@ -230,12 +255,18 @@ class Identification(Base):
     scientific_name_id: Mapped[str | None] = mapped_column(Text)
     name_according_to: Mapped[str | None] = mapped_column(Text)
 
-    status: Mapped[str] = mapped_column(String(16), default="submitted", index=True)
+    status: Mapped[str] = mapped_column(String(16), default="posted", index=True)
     license: Mapped[str] = mapped_column(String(32), default=DEFAULT_LICENSE)
 
     contributor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    # Retired review-queue history, as on Annotation.
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Verification and the derived current flag, as on Annotation; the
+    # "field" of an identification is the occurrence's determination itself.
+    verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False)
 
     created: Mapped[datetime] = mapped_column(DateTime, default=_now)
     modified: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
@@ -243,6 +274,33 @@ class Identification(Base):
 
 Index("idx_ident_occ_status", Identification.occurrence_id, Identification.status)
 Index("idx_ident_contrib_modified", Identification.contributor_id, Identification.modified)
+
+
+# What a disagreement can point at: `kind` names the table `target_id` is in.
+DISAGREE_KINDS = ("annotation", "identification")
+
+
+class Disagreement(Base):
+    """Someone saying a posted value is wrong — iNaturalist's "disagree".
+
+    It counts against that value in the field's community value
+    (app/consensus.py); it does not hide or change the row it points at. The
+    usual next step is to post the value the person believes instead, which the
+    UI prompts for. One per person per row, retractable. Not a ForeignKey,
+    because the target lives in one of two tables; `kind` says which."""
+
+    __tablename__ = "disagreements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))  # DISAGREE_KINDS
+    target_id: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    comment: Mapped[str | None] = mapped_column(Text)
+    created: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+Index("uq_disagree_target_user", Disagreement.kind, Disagreement.target_id,
+      Disagreement.user_id, unique=True)
 
 
 class TranscribeRequest(Base):

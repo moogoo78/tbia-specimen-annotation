@@ -1,11 +1,12 @@
 """Identifications: a person's determination of a specimen (DwC Identification).
 
 Not transcription — nothing here reads a label or calls a model. Same workflow
-as an annotation (`app/workflow.py`) except that there are **no drafts**: an
-identification is created submitted, reviewed to accepted/rejected/merged, and
-licensed per row by its contributor alone. A determination is a short, complete
-statement made in one sitting — a half-finished one has nothing to wait for.
-Rows saved as drafts before that rule can still be submitted (PATCH status).
+as an annotation (`app/workflow.py`, `app/consensus.py`) except that there are
+**no drafts**: an identification is posted when it is made, and the record's
+current determination is the community's — agree by posting the same name,
+disagree with one you think is wrong, a curator may verify one. A determination
+is a short, complete statement made in one sitting; a half-finished one has
+nothing to wait for. Legacy drafts can still be posted (PATCH status).
 """
 
 from __future__ import annotations
@@ -16,11 +17,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import auth, duck, taicol, workflow
+from .. import auth, consensus, curation, duck, taicol, workflow
 from ..db import get_session
 from ..identifications_store import IDENT_FIELDS, serialize
 from ..models import Identification, User, public_name
-from ..schemas import IdentificationCreate, IdentificationUpdate
+from ..schemas import DisagreeBody, IdentificationCreate, IdentificationUpdate
 
 router = APIRouter(prefix="/api", tags=["identifications"])
 
@@ -69,7 +70,15 @@ def _require_according_to(scientific_name_id: str | None, name_according_to: str
 
 
 def _out(db: Session, i: Identification) -> dict:
-    return serialize(i, public_name(db.get(User, i.contributor_id)))
+    named = consensus.disagreements_for(db, "identification", [i.id])
+    return serialize(i, public_name(db.get(User, i.contributor_id)), named.get(i.id, []))
+
+
+def _get(db: Session, ident_id: int) -> Identification:
+    ident = db.get(Identification, ident_id)
+    if ident is None:
+        raise HTTPException(status_code=404, detail="Identification not found")
+    return ident
 
 
 @router.post("/occurrences/{occ_id}/identifications")
@@ -84,8 +93,8 @@ async def create_identification(
     record = await duck.query_one("SELECT dataset_name FROM occurrence WHERE id = ?", [occ_id])
     if record is None:
         raise HTTPException(status_code=404, detail="Occurrence not found")
-    if body.status != "submitted":
-        raise HTTPException(status_code=400, detail="identifications are submitted directly; there are no drafts")
+    if body.status != "posted":
+        raise HTTPException(status_code=400, detail="identifications are posted directly; there are no drafts")
     license = workflow.resolve_license(body.license, user)
 
     values = {f: _clean(f, getattr(body, f)) for f in IDENT_FIELDS}
@@ -102,6 +111,7 @@ async def create_identification(
         **values,
     )
     db.add(ident)
+    consensus.recompute_row(db, "identification", ident)
     db.commit()
     db.refresh(ident)
     return _out(db, ident)
@@ -114,9 +124,7 @@ def update_identification(
     user: User = Depends(auth.current_user),
     db: Session = Depends(get_session),
 ):
-    ident = db.get(Identification, ident_id)
-    if ident is None:
-        raise HTTPException(status_code=404, detail="Identification not found")
+    ident = _get(db, ident_id)
 
     # Absent = untouched; "" = clear (except the name, which a determination needs).
     sent = {f: getattr(body, f) for f in IDENT_FIELDS if getattr(body, f) is not None}
@@ -139,10 +147,70 @@ def update_identification(
     if body.license is not None:
         workflow.apply_license(ident, body.license, user)
     if body.status is not None:
-        if body.status == "submitted":
+        if body.status == "posted":
             _require_according_to(ident.scientific_name_id, ident.name_according_to)
         workflow.apply_status(ident, body.status, user)
+        consensus.recompute_row(db, "identification", ident)
 
+    db.commit()
+    db.refresh(ident)
+    return _out(db, ident)
+
+
+@router.post("/identifications/{ident_id}/disagree")
+def disagree_identification(
+    ident_id: int,
+    body: DisagreeBody | None = None,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_session),
+):
+    # Saying a determination is wrong is a determination-shaped statement, so
+    # it takes the same standing as posting one.
+    if not workflow.can_identify(user):
+        raise HTTPException(status_code=403, detail="Identifier status required")
+    ident = _get(db, ident_id)
+    consensus.disagree(db, "identification", ident, user, body.comment if body else None)
+    db.commit()
+    db.refresh(ident)
+    return _out(db, ident)
+
+
+@router.delete("/identifications/{ident_id}/disagree")
+def undisagree_identification(
+    ident_id: int,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_session),
+):
+    ident = _get(db, ident_id)
+    consensus.undisagree(db, "identification", ident, user)
+    db.commit()
+    db.refresh(ident)
+    return _out(db, ident)
+
+
+@router.post("/identifications/{ident_id}/verify")
+async def verify_identification(
+    ident_id: int,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_session),
+):
+    ident = _get(db, ident_id)
+    await curation.require_verify(user, ident.occurrence_id)
+    consensus.verify(db, "identification", ident, user)
+    db.commit()
+    db.refresh(ident)
+    return _out(db, ident)
+
+
+@router.delete("/identifications/{ident_id}/verify")
+async def unverify_identification(
+    ident_id: int,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_session),
+):
+    ident = _get(db, ident_id)
+    await curation.require_verify(user, ident.occurrence_id)
+    consensus.unverify(db, "identification", ident)
     db.commit()
     db.refresh(ident)
     return _out(db, ident)

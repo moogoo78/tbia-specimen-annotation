@@ -20,8 +20,8 @@ import pytest
 from app import pipeline
 from tests.conftest import auth_header
 
-CURATOR = "curator@tbia.test"
-REVIEWER = "reviewer@tbia.test"
+CURATOR = "contributor@tbia.test"
+REVIEWER = "curator@tbia.test"
 ADMIN = "admin@tbia.test"
 
 _REPLY = '{"fields":[{"field":"locality","value":"野柳","confidence":0.88}]}'

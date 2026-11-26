@@ -102,6 +102,8 @@ ADDED_COLUMNS = {
         ("is_identifier", "BOOLEAN DEFAULT 0"),
         # Null = not signed in since the column was added.
         ("last_login_at", "DATETIME"),
+        # Null = linked to no institution; an admin sets it with the curator role.
+        ("institution_code", "VARCHAR(64)"),
     ],
     "annotations": [
         ("license", "VARCHAR(32) DEFAULT 'CC-BY-NC-4.0'"),
@@ -110,6 +112,12 @@ ADDED_COLUMNS = {
         # pipeline's own rows carried their model in `note`, not here.
         ("ai_value", "TEXT"),
         ("ai_model", "VARCHAR(128)"),
+        # Community model (app/consensus.py). The 0 default is wrong for rows
+        # that do carry the shown value, which is why the migration that moves
+        # a store off the review queue ends by recomputing every field.
+        ("verified_by", "INTEGER"),
+        ("verified_at", "DATETIME"),
+        ("is_current", "BOOLEAN DEFAULT 0"),
     ],
     # The transcription itself, on the request that asked for it. Null on every
     # existing row: those runs wrote `ai` annotations instead, which are left
@@ -117,7 +125,11 @@ ADDED_COLUMNS = {
     "transcribe_requests": [("result_json", "TEXT")],
     # TaiCOL provenance of a picked name (models.Identification). Null on rows
     # written before the name picker, which were all typed by hand.
-    "identifications": [("scientific_name_id", "TEXT"), ("name_according_to", "TEXT")],
+    "identifications": [
+        ("scientific_name_id", "TEXT"), ("name_according_to", "TEXT"),
+        ("verified_by", "INTEGER"), ("verified_at", "DATETIME"),
+        ("is_current", "BOOLEAN DEFAULT 0"),
+    ],
 }
 
 
@@ -230,6 +242,16 @@ def init_db() -> None:
     _move_reference_tables()
     Base.metadata.create_all(engine)
     RefBase.metadata.create_all(ref_engine)
+    # After create_all, which builds `disagreements` on an existing store.
+    from .consensus import migrate_review_queue
+
+    moved = migrate_review_queue(engine)
+    if moved:
+        print("[db] review queue → community model: "
+              + ", ".join(f"{k} {v}" for k, v in moved.items()))
+        if moved.get("reviewers_to_curators"):
+            print("[db] former reviewers are now curators with no institution: "
+                  "set one on /admin/users, or they can verify nothing")
 
 
 def get_session():

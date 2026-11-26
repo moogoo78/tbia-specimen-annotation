@@ -8,14 +8,17 @@ from typing import Any
 
 from sqlalchemy import select
 
+from . import consensus
 from .db import SessionLocal
 from .models import Annotation, TranscribeRequest, User, public_name
 
 
-def _serialize(a: Annotation, name: str | None) -> dict[str, Any]:
+def _serialize(a: Annotation, name: str | None,
+               disagreements: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """`name` is the *publishable* name (models.public_name), so None here means
-    the contributor has not opted in — not that the row has no contributor."""
-    return {
+    the contributor has not opted in — not that the row has no contributor.
+    `disagreements` is shipped only where a caller loaded them (the record)."""
+    out = {
         "id": a.id,
         "occurrence_id": a.occurrence_id,
         "dataset_name": a.dataset_name,
@@ -35,15 +38,21 @@ def _serialize(a: Annotation, name: str | None) -> dict[str, Any]:
         "license": a.license,
         "contributor_id": a.contributor_id,
         "contributor_name": name,
-        "reviewed_by": a.reviewed_by,
-        "reviewed_at": a.reviewed_at.isoformat() if a.reviewed_at else None,
+        # Carries the field's shown value (verified or community); see consensus.py.
+        "is_current": bool(a.is_current),
+        "verified_by": a.verified_by,
+        "verified_at": a.verified_at.isoformat() if a.verified_at else None,
         "created": a.created.isoformat() if a.created else None,
         "modified": a.modified.isoformat() if a.modified else None,
     }
+    if disagreements is not None:
+        out["disagreements"] = disagreements
+    return out
 
 
-def list_for_occurrence(occ_id: str) -> list[dict[str, Any]]:
-    """A record's published annotation history — never its drafts.
+def history_for_occurrence(occ_id: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """A record's published annotation history — never its drafts — and, per
+    field, how its shown value was reached (`consensus.field_states`).
 
     This feeds `GET /api/occurrences/{id}`, which is unauthenticated and
     edge-cached, so whatever is in it is published however the page renders it.
@@ -55,9 +64,19 @@ def list_for_occurrence(occ_id: str) -> list[dict[str, Any]]:
             select(Annotation, User)
             .join(User, Annotation.contributor_id == User.id)
             .where(Annotation.occurrence_id == occ_id, Annotation.status != "draft")
-            .order_by(Annotation.created.desc())
+            .order_by(Annotation.created.desc(), Annotation.id.desc())
         ).all()
-        return [_serialize(a, public_name(u)) for a, u in rows]
+        ids = [a.id for a, _ in rows]
+        named = consensus.disagreements_for(db, "annotation", ids)
+        states = consensus.field_states(
+            "annotation", [a for a, _ in rows],
+            {k: {d["user_id"] for d in v} for k, v in named.items()},
+        )
+        return [_serialize(a, public_name(u), named.get(a.id, [])) for a, u in rows], states
+
+
+def list_for_occurrence(occ_id: str) -> list[dict[str, Any]]:
+    return history_for_occurrence(occ_id)[0]
 
 
 def _result_fields(raw: str | None) -> list[dict[str, Any]]:

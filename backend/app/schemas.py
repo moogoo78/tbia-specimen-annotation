@@ -72,7 +72,7 @@ class AnnotationCreate(BaseModel):
     ai_confidence: float | None = None
     ai_model: str | None = None
     ai_raw: str | None = None
-    status: str = "submitted"  # contributors may save "draft" or "submitted"
+    status: str = "posted"  # or "draft": private until its author posts it
     # Terms this contribution is released under (models.LICENSES). Absent means
     # "whatever my default is" — resolved server-side from the user, falling back
     # to the platform default — so an older client that never sends the field
@@ -83,7 +83,7 @@ class AnnotationCreate(BaseModel):
 class AnnotationUpdate(BaseModel):
     proposed_value: str | None = None
     note: str | None = None
-    status: str | None = None  # submit / accept / reject / merge transitions
+    status: str | None = None  # the author's own: draft → posted, posted → withdrawn
     license: str | None = None  # the contributor's own, at any time
 
 
@@ -104,8 +104,9 @@ class AnnotationOut(BaseModel):
     license: str
     contributor_id: int
     contributor_name: str | None = None
-    reviewed_by: int | None
-    reviewed_at: datetime | None
+    is_current: bool = False
+    verified_by: int | None = None
+    verified_at: datetime | None = None
     created: datetime
     modified: datetime
 
@@ -129,13 +130,19 @@ class IdentificationFields(BaseModel):
 
 class IdentificationCreate(IdentificationFields):
     scientific_name: str  # required on create
-    status: str = "submitted"  # the only value: identifications have no drafts
+    status: str = "posted"  # the only value: identifications have no drafts
     license: str | None = None  # absent -> the contributor's default
 
 
 class IdentificationUpdate(IdentificationFields):
     status: str | None = None
     license: str | None = None
+
+
+class DisagreeBody(BaseModel):
+    """Why, optionally. The usual next step — posting the value you believe —
+    is a separate, ordinary post."""
+    comment: str | None = None
 
 
 # ── AI extraction ──────────────────────────────────────────────────────────

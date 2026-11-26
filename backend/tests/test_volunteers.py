@@ -11,11 +11,19 @@ import pytest
 
 from tests.conftest import auth_header
 
-CURATOR = "curator@tbia.test"
+CURATOR = "contributor@tbia.test"
+
+
+# Fixture shorthand -> (status, is_current): "current" is a post carrying its
+# field's shown value, "other" a post that does not (outvoted or disputed).
+SHAPES = {"current": ("posted", True), "other": ("posted", False),
+          "withdrawn": ("withdrawn", False), "draft": ("draft", False)}
 
 
 def _seed(client, name, rows):
-    """Create a user with annotations. rows: (occurrence_id, field, status[, created])."""
+    """Create a user with annotations. rows: (occurrence_id, field, shape[, created]).
+    `is_current` is set directly: what it means is consensus.py's business and
+    test_consensus.py's; here it is the input to the counts."""
     from app.db import SessionLocal
     from app.models import Annotation, User
 
@@ -25,9 +33,10 @@ def _seed(client, name, rows):
         db.commit()
         db.refresh(user)
         for row in rows:
-            occ, field, status = row[:3]
+            occ, field, shape = row[:3]
+            status, current = SHAPES[shape]
             ann = Annotation(
-                occurrence_id=occ, field=field, status=status,
+                occurrence_id=occ, field=field, status=status, is_current=current,
                 proposed_value="x", contributor_id=user.id,
             )
             if len(row) > 3:
@@ -41,23 +50,23 @@ def _seed(client, name, rows):
 def ranked(client):
     """Three volunteers with deliberately shaped contributions.
 
-    a and b tie on accepted, so b must win on distinct records — that is the
+    a and b tie on current, so b must win on distinct records — that is the
     tiebreak the endpoint promises.
     """
     last_month = datetime.now(timezone.utc).replace(day=1) - timedelta(days=5)
     a = _seed(client, "vol-a", [
-        ("occ-1", "f1", "accepted"), ("occ-1", "f2", "accepted"),  # same record twice
-        ("occ-2", "f1", "merged"), ("occ-2", "f2", "submitted"),
+        ("occ-1", "f1", "current"), ("occ-1", "f2", "current"),  # same record twice
+        ("occ-2", "f1", "current"), ("occ-2", "f2", "other"),
     ])
     b = _seed(client, "vol-b", [
-        ("occ-3", "f1", "accepted"), ("occ-4", "f1", "accepted"), ("occ-5", "f1", "merged"),
+        ("occ-3", "f1", "current"), ("occ-4", "f1", "current"), ("occ-5", "f1", "current"),
     ])
     c = _seed(client, "vol-c", [
-        ("occ-6", "f1", "accepted"),
-        ("occ-7", "f1", "submitted"), ("occ-8", "f1", "submitted"),
-        ("occ-9", "f1", "rejected"),
+        ("occ-6", "f1", "current"),
+        ("occ-7", "f1", "other"), ("occ-8", "f1", "other"), ("occ-9", "f1", "other"),
         ("occ-10", "f1", "draft"),                       # never counted
-        ("occ-11", "f1", "accepted", last_month),        # outside range=month
+        ("occ-12", "f1", "withdrawn"),                   # taken back: never counted
+        ("occ-11", "f1", "current", last_month),         # outside range=month
     ])
     return {"a": a, "b": b, "c": c}
 
@@ -73,33 +82,33 @@ def test_ranking_counts_and_tiebreak(client, ranked):
     rows = _rows(client, ranked)
     a, b, c = rows[ranked["a"]], rows[ranked["b"]], rows[ranked["c"]]
 
-    # accepted counts merged too; drafts are excluded from every column
-    assert (a["n_accepted"], a["n_submitted"], a["n_records"]) == (3, 4, 2)
-    assert (b["n_accepted"], b["n_submitted"], b["n_records"]) == (3, 3, 3)
-    assert (c["n_accepted"], c["n_submitted"], c["n_records"]) == (2, 5, 5)
+    # drafts and withdrawn values are excluded from every column
+    assert (a["n_current"], a["n_posted"], a["n_records"]) == (3, 4, 2)
+    assert (b["n_current"], b["n_posted"], b["n_records"]) == (3, 3, 3)
+    assert (c["n_current"], c["n_posted"], c["n_records"]) == (2, 5, 5)
 
-    # a and b tie on accepted; b wins on distinct records
+    # a and b tie on current; b wins on distinct records
     assert b["rank"] < a["rank"] < c["rank"]
 
 
 def test_drafts_are_never_counted(client, ranked):
     c = _rows(client, ranked)[ranked["c"]]
-    # c has 6 annotations, one of them a draft
-    assert c["n_submitted"] == 5
+    # c has 7 annotations, one a draft and one withdrawn
+    assert c["n_posted"] == 5
     assert "occ-10" not in str(c)
 
 
 def test_records_counts_distinct_occurrences(client, ranked):
     a = _rows(client, ranked)[ranked["a"]]
     # 4 annotations across 2 records
-    assert a["n_submitted"] == 4 and a["n_records"] == 2
+    assert a["n_posted"] == 4 and a["n_records"] == 2
 
 
 def test_month_range_excludes_older_work(client, ranked):
     c = _rows(client, ranked, range="month")[ranked["c"]]
-    # the backdated accepted one drops out
-    assert c["n_accepted"] == 1
-    assert c["n_submitted"] == 4
+    # the backdated current one drops out
+    assert c["n_current"] == 1
+    assert c["n_posted"] == 4
 
 
 def test_names_are_withheld_until_opted_in(client, ranked):

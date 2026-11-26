@@ -1,8 +1,11 @@
-"""Admin: every user, what they have contributed, and the identifier flag.
+"""Admin: every user, what they have contributed, their role and institution,
+and the identifier flag.
 
-Backs the /admin/users page. Two things are set nowhere else and are still
-not set here: `role` (no editing surface, by decision) and anything a user
-controls about themselves (/me). The one write is the identifier flag.
+Backs the /admin/users page. The writes here are the ones only an admin makes:
+the role, the institution a curator speaks for (a registry code, checked
+against the registry), and the identifier flag. Anything a user controls about
+themselves stays on /me. An admin cannot change their own role, so the last
+admin cannot lock everyone out by accident.
 
 Drafts stay private even from an admin: they are counted, never listed. A
 draft is working state its author has not offered to anyone, and "an admin can
@@ -18,14 +21,13 @@ from pydantic import BaseModel
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import auth
+from .. import auth, curation
 from ..db import get_session
 from ..identifications_store import serialize as serialize_ident
-from ..models import Annotation, Identification, User, public_name
+from ..models import ROLES, Annotation, Identification, User, public_name
 
 router = APIRouter(prefix="/api/admin/users", tags=["admin"])
 
-ACCEPTED = ("accepted", "merged")
 SORTS = ("name", "created", "last_login", "annotations", "identifications")
 
 
@@ -37,29 +39,34 @@ class AdminUser(BaseModel):
     public_display_name: str | None = None
     show_in_ranking: bool = False
     role: str
+    institution_code: str | None = None
     is_identifier: bool = False
     created: datetime | None = None
     last_login_at: datetime | None = None
-    # Non-draft rows; "accepted" counts accepted + merged.
+    # Posted rows; "current" is those carrying their field's shown value.
     n_annotations: int = 0
-    n_annotations_accepted: int = 0
+    n_annotations_current: int = 0
     n_identifications: int = 0
-    n_identifications_accepted: int = 0
+    n_identifications_current: int = 0
 
 
 class AdminUserPatch(BaseModel):
-    is_identifier: bool
+    """Every field optional: send only what changes. `institution_code` ""
+    clears it."""
+    is_identifier: bool | None = None
+    role: str | None = None
+    institution_code: str | None = None
 
 
 def _counts(model):
-    """Per-contributor (all non-draft, accepted) counts as a subquery."""
+    """Per-contributor (posted, current) counts as a subquery."""
     return (
         select(
             model.contributor_id.label("uid"),
             func.count().label("n"),
-            func.sum(case((model.status.in_(ACCEPTED), 1), else_=0)).label("ok"),
+            func.sum(case((model.is_current.is_(True), 1), else_=0)).label("ok"),
         )
-        .where(model.status != "draft")
+        .where(model.status == "posted")
         .group_by(model.contributor_id)
         .subquery()
     )
@@ -69,9 +76,10 @@ def _row(u: User, na=0, naok=0, ni=0, niok=0) -> AdminUser:
     return AdminUser(
         id=u.id, orcid=u.orcid, email=u.email, display_name=u.display_name,
         public_display_name=u.public_display_name, show_in_ranking=bool(u.show_in_ranking),
-        role=u.role, is_identifier=bool(u.is_identifier), created=u.created,
-        last_login_at=u.last_login_at, n_annotations=na or 0, n_annotations_accepted=naok or 0,
-        n_identifications=ni or 0, n_identifications_accepted=niok or 0,
+        role=u.role, institution_code=u.institution_code,
+        is_identifier=bool(u.is_identifier), created=u.created,
+        last_login_at=u.last_login_at, n_annotations=na or 0, n_annotations_current=naok or 0,
+        n_identifications=ni or 0, n_identifications_current=niok or 0,
     )
 
 
@@ -138,8 +146,11 @@ def get_user(
     if u is None:
         raise HTTPException(status_code=404, detail="User not found")
     ann, ident = _by_status(db, Annotation, u.id), _by_status(db, Identification, u.id)
-    ok = lambda d: sum(d.get(s, 0) for s in ACCEPTED)  # noqa: E731
-    nd = lambda d: sum(n for s, n in d.items() if s != "draft")  # noqa: E731
+
+    def current(model) -> int:
+        return db.scalar(select(func.count()).select_from(model).where(
+            model.contributor_id == u.id, model.status == "posted", model.is_current.is_(True))) or 0
+
     recent = db.execute(
         select(Identification)
         .where(Identification.contributor_id == u.id, Identification.status != "draft")
@@ -147,7 +158,8 @@ def get_user(
     ).scalars().all()
     name = public_name(u)
     return {
-        "user": _row(u, nd(ann), ok(ann), nd(ident), ok(ident)),
+        "user": _row(u, ann.get("posted", 0), current(Annotation),
+                     ident.get("posted", 0), current(Identification)),
         "annotations_by_status": ann,
         "identifications_by_status": ident,
         "recent_identifications": [serialize_ident(r, name) for r in recent],
@@ -155,19 +167,39 @@ def get_user(
 
 
 @router.patch("/{user_id}")
-def update_user(
+async def update_user(
     user_id: int,
     body: AdminUserPatch,
-    _: User = Depends(auth.require_role("admin")),
+    admin: User = Depends(auth.require_role("admin")),
     db: Session = Depends(get_session),
 ):
-    """Grant or withdraw the identifier flag. Withdrawing it stops new
-    determinations only; what the person already identified stays theirs and
-    keeps its status — the flag gates the act, it does not retract the work."""
+    """Set the role, the institution, the identifier flag.
+
+    Withdrawing the flag stops new determinations only; what the person already
+    identified stays theirs — the flag gates the act, it does not retract the
+    work. Demoting a curator likewise leaves their verifications standing: they
+    were true statements when made, and another curator can re-verify."""
     u = db.get(User, user_id)
     if u is None:
         raise HTTPException(status_code=404, detail="User not found")
-    u.is_identifier = body.is_identifier
+    if body.role is not None and body.role != u.role:
+        if body.role not in ROLES:
+            raise HTTPException(status_code=400, detail=f"role must be one of {', '.join(ROLES)}")
+        if u.id == admin.id:
+            raise HTTPException(status_code=400, detail="You cannot change your own role")
+        u.role = body.role
+    if body.institution_code is not None:
+        code = body.institution_code.strip() or None
+        if code:
+            from .occurrences import load_registry
+
+            src = curation.find_source(await load_registry(), code)
+            if src is None:
+                raise HTTPException(status_code=400, detail=f"Unknown institution {code!r}")
+            code = src["code"]
+        u.institution_code = code
+    if body.is_identifier is not None:
+        u.is_identifier = body.is_identifier
     db.commit()
     db.refresh(u)
     return _row(u)

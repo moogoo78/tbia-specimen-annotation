@@ -197,6 +197,14 @@ def client():
     from app.seed_sampling_events import populate as populate_events
 
     seed()  # demo users
+    # The demo curator speaks for HAST, which the fixture store does not hold;
+    # point it at the fixture's own institution (both datasets are discovered
+    # under TEST) so verification has something in scope.
+    from app.db import SessionLocal
+    from app.models import User
+    with SessionLocal() as db:
+        db.query(User).filter(User.email == "curator@tbia.test").update({"institution_code": "TEST"})
+        db.commit()
     populate()  # collector table + aliases (before the app attaches the sqlite)
     populate_events(write_sampling_events())  # curated chronology (needs collectors)
     with TestClient(app) as c:

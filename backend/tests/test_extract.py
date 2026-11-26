@@ -3,7 +3,7 @@ import pytest
 from app.extract import parse_pasted
 from tests.conftest import auth_header
 
-CURATOR = "curator@tbia.test"
+CURATOR = "contributor@tbia.test"
 
 
 # ── parse_pasted unit tests (the defensive JSON parser) ─────────────────────

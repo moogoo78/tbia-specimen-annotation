@@ -56,7 +56,7 @@ def test_authenticated_requests_are_never_public(client):
     """The same public route, with credentials, must not reach a shared cache —
     otherwise the day one of these grows per-user content it leaks."""
     assert "public" in _cc(client, "/api/occurrences")
-    with_token = _cc(client, "/api/occurrences", headers=auth_header(client, "curator@tbia.test"))
+    with_token = _cc(client, "/api/occurrences", headers=auth_header(client, "contributor@tbia.test"))
     assert with_token == cache.PRIVATE
 
 

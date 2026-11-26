@@ -11,13 +11,13 @@ from app import cache
 from app.config import settings
 from tests.conftest import auth_header
 
-CURATOR = "curator@tbia.test"
-REVIEWER = "reviewer@tbia.test"
+CURATOR = "contributor@tbia.test"
+REVIEWER = "curator@tbia.test"
 
 
 @pytest.fixture(scope="module")
 def contributor(client):
-    """The curator's id, with at least one submitted annotation to their name.
+    """The curator's id, with at least one posted annotation to their name.
 
     The client fixture is session-scoped, so this leans on whatever other tests
     have written rather than trying to own the table; it only guarantees the
@@ -25,7 +25,7 @@ def contributor(client):
     """
     cur = auth_header(client, CURATOR)
     res = client.post("/api/occurrences/r3/annotations", headers=cur, json={
-        "field": "locality", "proposed_value": "Nantou", "status": "submitted",
+        "field": "locality", "proposed_value": "Nantou", "status": "posted",
     })
     assert res.status_code == 200, res.text
     return res.json()["contributor_id"]
@@ -39,7 +39,7 @@ def test_profile_is_public_and_unnamed_until_opted_in(client, contributor):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["user_id"] == contributor
-    assert body["n_submitted"] >= 1
+    assert body["n_posted"] >= 1
     assert body["first"] and body["last"]
 
     # Off by default: no name, and no ORCID iD either — the iD is an identity, so
@@ -52,7 +52,7 @@ def test_profile_is_public_and_unnamed_until_opted_in(client, contributor):
     client.patch("/api/auth/me", headers=cur, json={"show_in_ranking": True})
     try:
         named = client.get(f"/api/contributors/{contributor}").json()
-        assert named["name"] == "Ada Curator"
+        assert named["name"] == "Ada Contributor"
         assert named["anonymous"] is False
         # Once named, the iD is whatever the account actually holds (the demo
         # rows are seeded without one — the rule under test is that it tracks
@@ -68,7 +68,7 @@ def test_profile_counts_match_the_board(client, contributor):
     profile = client.get(f"/api/contributors/{contributor}").json()
     board = client.get("/api/volunteers?limit=100").json()["items"]
     row = next(v for v in board if v["user_id"] == contributor)
-    for key in ("n_submitted", "n_accepted", "n_records"):
+    for key in ("n_posted", "n_current", "n_records"):
         assert profile[key] == row[key], key
 
 
@@ -81,11 +81,21 @@ def test_profile_is_cacheable_at_the_live_ttl(client, contributor):
 def test_no_page_for_an_account_that_never_contributed(client):
     """A signed-in account with no work has no page — otherwise the user table
     becomes a public directory of everyone who ever logged in."""
-    admin_id = client.get("/api/auth/me", headers=auth_header(client, "admin@tbia.test")).json()["id"]
-    listed = client.get("/api/volunteers?limit=100").json()["items"]
-    if any(v["user_id"] == admin_id for v in listed):
-        pytest.skip("the admin has contributed in this session")
-    assert client.get(f"/api/contributors/{admin_id}").status_code == 404
+    from app.db import SessionLocal
+    from app.models import User
+
+    # Its own account: the demo users all contribute somewhere in the session.
+    with SessionLocal() as db:
+        u = User(display_name="Never Contributed", email="idle@tbia.test", role="contributor")
+        db.add(u)
+        db.commit()
+        idle_id = u.id
+    try:
+        assert client.get(f"/api/contributors/{idle_id}").status_code == 404
+    finally:
+        with SessionLocal() as db:
+            db.query(User).filter(User.id == idle_id).delete()
+            db.commit()
     assert client.get("/api/contributors/999999").status_code == 404
 
 
@@ -93,7 +103,7 @@ def test_contributions_carry_their_specimen(client, contributor):
     """A field name and a dataset do not tell you which specimen you improved."""
     cur = auth_header(client, CURATOR)
     client.post("/api/occurrences/r2/annotations", headers=cur, json={
-        "field": "annotationScientificName", "proposed_value": "Rosa sp.", "status": "submitted",
+        "field": "annotationScientificName", "proposed_value": "Rosa sp.", "status": "posted",
     })
     items = client.get(f"/api/contributors/{contributor}/annotations?limit=100").json()["items"]
 
@@ -121,7 +131,7 @@ def test_an_annotation_whose_specimen_is_gone_still_lists(client, contributor):
     with SessionLocal() as db:
         db.add(Annotation(
             occurrence_id="vanished", dataset_name="DS-A", field="locality",
-            proposed_value="Somewhere", status="submitted", contributor_id=contributor,
+            proposed_value="Somewhere", status="posted", contributor_id=contributor,
         ))
         db.commit()
 
@@ -161,7 +171,7 @@ def test_my_summary_counts_past_the_page(client, contributor):
     assert len(body["items"]) == 1
     assert body["summary"]["total"] == body["total"]
     assert body["summary"]["total"] > 1
-    assert body["summary"]["submitted"] >= 1
+    assert body["summary"]["posted"] >= 1
 
 
 def test_my_annotations_are_only_mine(client, contributor):
@@ -193,7 +203,7 @@ def test_dashboard_counts_are_counted_in_sql(client, contributor):
     assert len(one["items"]) == 1
     # A page of one still reports every row.
     assert one["summary"]["total"] == one["total"] > 1
-    assert one["summary"]["submitted"] >= 1
+    assert one["summary"]["posted"] >= 1
 
     everything = client.get("/api/annotations?mine=true&limit=500", headers=cur).json()
     counted = {}
@@ -207,10 +217,10 @@ def test_the_breakdown_survives_a_status_filter(client, contributor):
     — the breakdown is what you are choosing between."""
     cur = auth_header(client, CURATOR)
     whole = client.get("/api/annotations?mine=true", headers=cur).json()["summary"]
-    body = client.get("/api/annotations?mine=true&status=submitted", headers=cur).json()
+    body = client.get("/api/annotations?mine=true&status=posted", headers=cur).json()
     assert body["summary"] == whole
-    assert body["total"] == whole["submitted"] < whole["total"]
-    assert all(a["status"] == "submitted" for a in body["items"])
+    assert body["total"] == whole["posted"] < whole["total"]
+    assert all(a["status"] == "posted" for a in body["items"])
 
 
 def test_scope_changes_the_counts(client, contributor):
@@ -220,7 +230,7 @@ def test_scope_changes_the_counts(client, contributor):
     assert client.post("/api/occurrences/r6/annotations",
                        headers=auth_header(client, REVIEWER),
                        json={"field": "locality", "proposed_value": "Elsewhere",
-                             "status": "submitted"}).status_code == 200
+                             "status": "posted"}).status_code == 200
 
     mine = client.get("/api/annotations?mine=true", headers=cur).json()["summary"]
     everyone = client.get("/api/annotations", headers=cur).json()["summary"]
@@ -264,7 +274,7 @@ def test_the_feed_names_whoever_opted_in(client, contributor):
     try:
         items = client.get("/api/contributions?limit=100").json()["items"]
         theirs = [a for a in items if a["contributor_id"] == contributor]
-        assert theirs and all(a["contributor_name"] == "Ada Curator" for a in theirs)
+        assert theirs and all(a["contributor_name"] == "Ada Contributor" for a in theirs)
         # Everyone else is still withheld — the opt-in is per person, not global.
         assert all(a["contributor_name"] is None
                    for a in items if a["contributor_id"] != contributor)

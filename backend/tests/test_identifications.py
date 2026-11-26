@@ -8,8 +8,8 @@ import pytest
 
 from tests.conftest import auth_header
 
-CURATOR = "curator@tbia.test"
-REVIEWER = "reviewer@tbia.test"
+CURATOR = "contributor@tbia.test"
+REVIEWER = "curator@tbia.test"
 ADMIN = "admin@tbia.test"
 OCC = "r5"  # DS-A, genus-level in the fixture: the gap a determination closes
 
@@ -18,7 +18,7 @@ BODY = {
     "taxon_rank": "species",
     "identification_qualifier": "cf.",
     "verbatim_identification": "Chilodontia cf. laevis",
-    "identified_by": "Ada Curator",
+    "identified_by": "Ada Contributor",
     "identified_by_id": "https://orcid.org/0000-0002-1825-0097",
     "date_identified": "2026-11",
     "identification_references": "Flora of Taiwan 2nd ed. | TaiCOL",
@@ -59,7 +59,7 @@ def test_create_stores_every_term(client, made):
     out = res.json()
     for k, v in BODY.items():
         assert out[k] == v
-    assert out["status"] == "submitted"
+    assert out["status"] == "posted" and out["is_current"] is True
     assert out["dataset_name"] == "DS-A"
     assert out["license"] == "CC-BY-NC-4.0"       # the user's default
     detail = client.get(f"/api/occurrences/{OCC}").json()
@@ -81,7 +81,7 @@ def test_only_the_name_is_required(client, made):
     ({"scientific_name": "   "}, 400),
     ({"date_identified": "11/2026"}, 400),
     ({"date_identified": "2026-13-01"}, 400),
-    ({"status": "accepted"}, 400),              # cannot create already reviewed
+    ({"status": "accepted"}, 400),              # the review statuses are gone
     ({"license": "ARR"}, 400),
 ])
 def test_bad_input_is_refused(client, made, over, status):
@@ -106,37 +106,50 @@ def test_unknown_occurrence_404(client):
     assert res.status_code == 404
 
 
-def test_review_lifecycle(client, made):
+def test_posted_lifecycle(client, made):
     cur = auth_header(client, CURATOR)
     rev = auth_header(client, REVIEWER)
     iid = _create(client, cur, made).json()["id"]
 
-    # Owner edits while pending.
-    res = client.patch(f"/api/identifications/{iid}", headers=cur,
-                       json={"identification_remarks": "", "taxon_rank": "variety"})
-    assert res.status_code == 200
-    assert res.json()["identification_remarks"] is None
-    assert res.json()["taxon_rank"] == "variety"
-    # Name cannot be cleared.
+    # A posted determination is immutable, for its owner and everyone else.
     assert client.patch(f"/api/identifications/{iid}", headers=cur,
-                        json={"scientific_name": ""}).status_code == 400
-    # Contributor cannot review.
-    assert client.patch(f"/api/identifications/{iid}", headers=cur,
-                        json={"status": "accepted"}).status_code == 403
-    res = client.patch(f"/api/identifications/{iid}", headers=rev, json={"status": "accepted"})
-    assert res.status_code == 200
-    assert res.json()["reviewed_by"] is not None
-    # After review the owner may no longer edit content...
-    assert client.patch(f"/api/identifications/{iid}", headers=cur,
+                        json={"identification_remarks": "late"}).status_code == 400
+    assert client.patch(f"/api/identifications/{iid}", headers=rev,
                         json={"identification_remarks": "late"}).status_code == 403
-    # ...but may still relicense, which the reviewer may not.
+    # The curator verifies; a contributor cannot.
+    assert client.post(f"/api/identifications/{iid}/verify", headers=cur).status_code == 403
+    res = client.post(f"/api/identifications/{iid}/verify", headers=rev)
+    assert res.status_code == 200 and res.json()["verified_by"] is not None
+    state = client.get(f"/api/occurrences/{OCC}").json()["identification_state"]
+    assert state["basis"] == "verified" and state["shown_id"] == iid
+    # The owner may still relicense, which the curator may not.
     assert client.patch(f"/api/identifications/{iid}", headers=rev,
                         json={"license": "CC0-1.0"}).status_code == 403
     res = client.patch(f"/api/identifications/{iid}", headers=cur, json={"license": "CC0-1.0"})
     assert res.status_code == 200 and res.json()["license"] == "CC0-1.0"
-    # No way back to draft.
-    assert client.patch(f"/api/identifications/{iid}", headers=rev,
+    # Withdrawing takes it back, verification and all; no way back to draft.
+    assert client.patch(f"/api/identifications/{iid}", headers=cur,
                         json={"status": "draft"}).status_code == 400
+    res = client.patch(f"/api/identifications/{iid}", headers=cur, json={"status": "withdrawn"})
+    assert res.status_code == 200
+    assert res.json()["verified_by"] is None and res.json()["is_current"] is False
+
+
+def test_disagreeing_needs_the_identifier_flag(client, made):
+    cur = auth_header(client, CURATOR)   # holds the flag
+    rev = auth_header(client, REVIEWER)  # does not
+    admin = auth_header(client, ADMIN)
+    iid = _create(client, admin, made).json()["id"]
+    assert client.post(f"/api/identifications/{iid}/disagree", headers=rev).status_code == 403
+    res = client.post(f"/api/identifications/{iid}/disagree", headers=cur,
+                      json={"comment": "flowers say otherwise"})
+    assert res.status_code == 200, res.text
+    state = client.get(f"/api/occurrences/{OCC}").json()["identification_state"]
+    assert state["basis"] == "disputed"
+    # ...and the usual next step, posting the alternative, makes it current.
+    alt = _create(client, cur, made, scientific_name="Chilodontia rugosa").json()
+    idents = client.get(f"/api/occurrences/{OCC}").json()["identifications"]
+    assert [i["id"] for i in idents if i["is_current"]] == [alt["id"]]
 
 
 def test_no_drafts(client, made):
@@ -145,8 +158,8 @@ def test_no_drafts(client, made):
     assert res.status_code == 400 and "no drafts" in res.json()["detail"]
 
 
-def test_legacy_drafts_stay_private_until_submitted(client, made):
-    """Rows saved as drafts before the rule: still private, still submittable."""
+def test_legacy_drafts_stay_private_until_posted(client, made):
+    """Rows saved as drafts before the rule: still private, still postable."""
     from app.db import SessionLocal
     from app.models import Identification
 
@@ -163,9 +176,9 @@ def test_legacy_drafts_stay_private_until_submitted(client, made):
     assert draft in {i["id"] for i in mine["items"]}
     others = client.get("/api/identifications", headers=rev).json()
     assert draft not in {i["id"] for i in others["items"]}
-    # Submitting publishes it.
+    # Posting publishes it.
     assert client.patch(f"/api/identifications/{draft}", headers=cur,
-                        json={"status": "submitted"}).status_code == 200
+                        json={"status": "posted"}).status_code == 200
     idents = client.get(f"/api/occurrences/{OCC}").json()["identifications"]
     assert draft in {i["id"] for i in idents}
 
@@ -183,30 +196,34 @@ def test_contributor_named_only_when_opted_in(client, made):
     assert named() is None
     client.patch("/api/auth/me", headers=cur, json={"show_in_ranking": True})
     try:
-        assert named() == "Ada Curator"
+        assert named() == "Ada Contributor"
     finally:
         client.patch("/api/auth/me", headers=cur, json={"show_in_ranking": False})
 
 
-def test_export_is_reviewer_only_and_dwc_shaped(client, made):
+def test_export_is_the_curators_and_dwc_shaped(client, made):
     cur = auth_header(client, CURATOR)
     rev = auth_header(client, REVIEWER)
     iid = _create(client, cur, made, license="CC-BY-4.0").json()["id"]
     url = "/api/export/identifications?dataset_name=DS-A"
     assert client.get(url, headers=cur).status_code == 403
 
-    # Not exported until reviewed.
+    # The community's current determination is exported at once, as consensus;
+    # `basis=verified` waits for the curator.
     rows = client.get(url, headers=rev).json()["identifications"]
-    assert iid not in {r["identification_id"] for r in rows}
-    client.patch(f"/api/identifications/{iid}", headers=rev, json={"status": "accepted"})
+    assert next(r for r in rows if r["identification_id"] == iid)["basis"] == "consensus"
+    assert iid not in {r["identification_id"] for r in
+                       client.get(url + "&basis=verified", headers=rev).json()["identifications"]}
+    client.post(f"/api/identifications/{iid}/verify", headers=rev)
 
-    rows = client.get(url, headers=rev).json()["identifications"]
+    rows = client.get(url + "&basis=verified", headers=rev).json()["identifications"]
+    assert sum(1 for r in rows if r["tbia_id"] == OCC) == 1  # one per record
     row = next(r for r in rows if r["identification_id"] == iid)
     assert row["tbia_id"] == OCC
     assert row["scientificName"] == "Chilodontia laevis"
     assert row["identifiedByID"] == BODY["identified_by_id"]
     assert row["dateIdentified"] == "2026-11"
-    assert row["contributor"] == "Ada Curator"     # ORCID name: the attribution
+    assert row["contributor"] == "Ada Contributor"     # ORCID name: the attribution
     assert row["license_uri"] == "https://creativecommons.org/licenses/by/4.0/"
 
     res = client.get(url + "&format=csv", headers=rev)
@@ -233,7 +250,6 @@ def test_picked_name_keeps_its_taicol_id(client, made):
     assert res.json()["scientific_name_id"] == TAICOL_ID
     assert res.json()["name_according_to"] == ACCORDING
 
-    client.patch(f"/api/identifications/{iid}", headers=rev, json={"status": "accepted"})
     rows = client.get("/api/export/identifications?dataset_name=DS-A", headers=rev).json()["identifications"]
     row = next(r for r in rows if r["identification_id"] == iid)
     assert row["scientificNameID"] == TAICOL_ID and row["nameAccordingTo"] == ACCORDING
@@ -247,7 +263,7 @@ def test_only_taicol_ids_are_accepted(client, made):
 
 def test_hand_typed_name_needs_name_according_to(client, made):
     cur = auth_header(client, CURATOR)
-    # Submitted without a source: refused.
+    # Posted without a source: refused.
     assert _create(client, cur, made, name_according_to="").status_code == 400
     assert _create(client, cur, made, name_according_to="   ").status_code == 400
     # Kept as given when supplied, with no TaiCOL id.
@@ -255,7 +271,7 @@ def test_hand_typed_name_needs_name_according_to(client, made):
     assert res.status_code == 200
     assert res.json()["scientific_name_id"] is None
     assert res.json()["name_according_to"] == "Flora of Taiwan, 2nd ed. (2003)"
-    # A legacy draft without one cannot be submitted until it is filled.
+    # A legacy draft without one cannot be posted until it is filled.
     from app.db import SessionLocal
     from app.models import Identification
     did = _create(client, cur, made).json()["id"]
@@ -264,10 +280,10 @@ def test_hand_typed_name_needs_name_according_to(client, made):
         row.status, row.name_according_to = "draft", None
         db.commit()
     assert client.patch(f"/api/identifications/{did}", headers=cur,
-                        json={"status": "submitted"}).status_code == 400
+                        json={"status": "posted"}).status_code == 400
     res = client.patch(f"/api/identifications/{did}", headers=cur,
-                       json={"name_according_to": "Lu & Yang 2022", "status": "submitted"})
-    assert res.status_code == 200 and res.json()["status"] == "submitted"
+                       json={"name_according_to": "Lu & Yang 2022", "status": "posted"})
+    assert res.status_code == 200 and res.json()["status"] == "posted"
 
 
 def test_picked_name_needs_no_hand_citation(client, made):
@@ -278,9 +294,16 @@ def test_picked_name_needs_no_hand_citation(client, made):
 
 
 def test_retyping_the_name_clears_the_taicol_id(client, made):
+    """On a legacy draft, the only identification still editable."""
+    from app.db import SessionLocal
+    from app.models import Identification
+
     cur = auth_header(client, CURATOR)
     iid = _create(client, cur, made, scientific_name="Begonia formosana",
                   scientific_name_id=TAICOL_ID, name_according_to=ACCORDING).json()["id"]
+    with SessionLocal() as db:
+        db.get(Identification, iid).status = "draft"
+        db.commit()
     # Same name again: untouched.
     res = client.patch(f"/api/identifications/{iid}", headers=cur, json={"scientific_name": "Begonia formosana"})
     assert res.json()["scientific_name_id"] == TAICOL_ID

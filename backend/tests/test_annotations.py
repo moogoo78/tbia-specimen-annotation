@@ -1,8 +1,8 @@
 from app import duck
 from tests.conftest import auth_header
 
-CURATOR = "curator@tbia.test"
-REVIEWER = "reviewer@tbia.test"
+CURATOR = "contributor@tbia.test"
+REVIEWER = "curator@tbia.test"
 
 
 def test_ai_extract_stub(client):
@@ -20,28 +20,35 @@ def test_annotation_lifecycle_and_role_gating(client):
     cur = auth_header(client, CURATOR)
     rev = auth_header(client, REVIEWER)
 
-    # contributor creates an annotation
+    # a contributor posts: it stands at once, no review queue
     create = client.post("/api/occurrences/r2/annotations", headers=cur, json={
         "field": "scientificName", "proposed_value": "Chilodontia laevis",
-        "original_value": None, "note": "from label", "status": "submitted",
+        "original_value": None, "note": "from label", "status": "posted",
     })
     assert create.status_code == 200, create.text
     ann_id = create.json()["id"]
     assert create.json()["dataset_name"] == "DS-A"
+    assert create.json()["status"] == "posted" and create.json()["is_current"] is True
 
-    # contributor cannot accept (reviewer-only)
-    forbidden = client.patch(f"/api/annotations/{ann_id}", headers=cur, json={"status": "accepted"})
-    assert forbidden.status_code == 403
+    # the old review statuses are gone, and a posted value is immutable
+    assert client.patch(f"/api/annotations/{ann_id}", headers=rev,
+                        json={"status": "accepted"}).status_code == 403
+    assert client.patch(f"/api/annotations/{ann_id}", headers=cur,
+                        json={"proposed_value": "x"}).status_code == 400
+    # nobody edits someone else's value, curators included
+    assert client.patch(f"/api/annotations/{ann_id}", headers=rev,
+                        json={"proposed_value": "x"}).status_code == 403
 
-    # reviewer accepts
-    accept = client.patch(f"/api/annotations/{ann_id}", headers=rev, json={"status": "accepted"})
-    assert accept.status_code == 200
-    assert accept.json()["status"] == "accepted"
-    assert accept.json()["reviewed_by"] is not None
+    # a contributor cannot verify; the institution's curator can
+    assert client.post(f"/api/annotations/{ann_id}/verify", headers=cur).status_code == 403
+    v = client.post(f"/api/annotations/{ann_id}/verify", headers=rev)
+    assert v.status_code == 200, v.text
+    assert v.json()["verified_by"] is not None
 
-    # appears on the occurrence detail
+    # appears on the occurrence detail, as the field's verified value
     detail = client.get("/api/occurrences/r2").json()
-    assert any(a["id"] == ann_id and a["status"] == "accepted" for a in detail["annotations"])
+    assert any(a["id"] == ann_id and a["is_current"] for a in detail["annotations"])
+    assert detail["field_states"]["scientificName"]["basis"] == "verified"
 
 
 def test_a_correction_keeps_what_the_ai_said(client):
@@ -53,7 +60,7 @@ def test_a_correction_keeps_what_the_ai_said(client):
     corrected = client.post("/api/occurrences/r2/annotations", headers=cur, json={
         "field": "locality", "proposed_value": "野柳", "source": "mixed",
         "ai_value": "野柳村", "ai_confidence": 0.72, "ai_model": "stub-model",
-        "status": "submitted",
+        "status": "posted",
     }).json()
     assert corrected["source"] == "mixed"
     assert corrected["ai_value"] == "野柳村" and corrected["proposed_value"] == "野柳"
@@ -64,13 +71,13 @@ def test_a_correction_keeps_what_the_ai_said(client):
     kept = client.post("/api/occurrences/r2/annotations", headers=cur, json={
         "field": "recordNumber", "proposed_value": "1234", "source": "ai",
         "ai_value": "1234", "ai_confidence": 0.95, "ai_model": "stub-model",
-        "status": "submitted",
+        "status": "posted",
     }).json()
     assert kept["source"] == "ai" and kept["ai_value"] == kept["proposed_value"]
 
     # ...and a typed value carries none of it.
     typed = client.post("/api/occurrences/r2/annotations", headers=cur, json={
-        "field": "catalogNumber", "proposed_value": "HAST-1", "status": "submitted",
+        "field": "catalogNumber", "proposed_value": "HAST-1", "status": "posted",
     }).json()
     assert typed["source"] == "manual"
     assert typed["ai_value"] is None and typed["ai_model"] is None
@@ -112,7 +119,7 @@ def test_contributor_named_only_when_opted_in(client):
     so a name left on it there is published to everyone."""
     cur = auth_header(client, CURATOR)
     ann = client.post("/api/occurrences/r2/annotations", headers=cur, json={
-        "field": "locality", "proposed_value": "Hualien", "status": "submitted",
+        "field": "locality", "proposed_value": "Hualien", "status": "posted",
     })
     assert ann.status_code == 200, ann.text
     ann_id = ann.json()["id"]
@@ -129,7 +136,7 @@ def test_contributor_named_only_when_opted_in(client):
     assert next(a for a in listed if a["id"] == ann_id)["contributor_name"] is None
 
     client.patch("/api/auth/me", headers=cur, json={"show_in_ranking": True})
-    assert named() == "Ada Curator"
+    assert named() == "Ada Contributor"
     client.patch("/api/auth/me", headers=cur, json={"show_in_ranking": False})
     assert named() is None
 
@@ -142,7 +149,7 @@ def test_contributor_publishes_under_a_chosen_name(client):
     cur = auth_header(client, CURATOR)
     rev = auth_header(client, REVIEWER)
     ann = client.post("/api/occurrences/r2/annotations", headers=cur, json={
-        "field": "county", "proposed_value": "花蓮縣", "status": "submitted",
+        "field": "county", "proposed_value": "花蓮縣", "status": "posted",
     })
     ann_id = ann.json()["id"]
 
@@ -163,7 +170,7 @@ def test_contributor_publishes_under_a_chosen_name(client):
 
     # The provider hand-off is deliberately not one of those surfaces.
     deltas = client.get("/api/export/provider?dataset_name=DS-A", headers=rev).json()["deltas"]
-    assert {d["contributor"] for d in deltas} == {"Ada Curator"}
+    assert {d["contributor"] for d in deltas} == {"Ada Contributor"}
 
     # Too long is refused rather than silently truncated.
     assert client.patch("/api/auth/me", headers=cur,
@@ -172,27 +179,31 @@ def test_contributor_publishes_under_a_chosen_name(client):
     # Blank is the way back to the ORCID name, not a nameless byline.
     assert client.patch("/api/auth/me", headers=cur,
                         json={"public_display_name": "   "}).json()["public_display_name"] is None
-    assert named() == "Ada Curator"
+    assert named() == "Ada Contributor"
     client.patch("/api/auth/me", headers=cur, json={"show_in_ranking": False})
 
 
 def test_anonymous_cannot_annotate(client):
     res = client.post("/api/occurrences/r2/annotations", json={
-        "field": "scientificName", "proposed_value": "x", "status": "submitted"})
+        "field": "scientificName", "proposed_value": "x", "status": "posted"})
     assert res.status_code == 401
 
 
-def test_provider_export_reviewer_only(client):
+def test_provider_export_is_the_institutions_curators(client):
     cur = auth_header(client, CURATOR)
     rev = auth_header(client, REVIEWER)
     # contributor forbidden
     assert client.get("/api/export/provider?dataset_name=DS-A", headers=cur).status_code == 403
-    # reviewer gets deltas (accepted annotation from previous test)
+    # the curator gets the shown value per field (verified in the test above)
     res = client.get("/api/export/provider?dataset_name=DS-A", headers=rev)
     assert res.status_code == 200
     body = res.json()
     assert body["count"] >= 1
-    assert body["deltas"][0]["proposed_value"] == "Chilodontia laevis"
+    sci = [d for d in body["deltas"] if d["tbia_id"] == "r2" and d["field"] == "scientificName"]
+    assert len(sci) == 1
+    assert sci[0]["proposed_value"] == "Chilodontia laevis" and sci[0]["basis"] == "verified"
+    only = client.get("/api/export/provider?dataset_name=DS-A&basis=verified", headers=rev).json()
+    assert only["deltas"] and all(d["basis"] == "verified" for d in only["deltas"])
 
 
 # ── licensing ──────────────────────────────────────────────────────────────
@@ -292,27 +303,24 @@ def test_unknown_license_rejected(client):
 
 
 def test_only_the_contributor_relicenses(client):
-    """A reviewer may edit a *value* in any status — that is the job — but the
-    terms are the contributor's statement, and nobody inherits the right to
-    restate them."""
+    """The terms are the contributor's statement, and nobody inherits the right
+    to restate them — a curator verifies values, never someone's licence."""
     cur = auth_header(client, CURATOR)
     rev = auth_header(client, REVIEWER)
     ann_id = client.post("/api/occurrences/r2/annotations", headers=cur, json={
-        "field": "locality", "proposed_value": "Taitung", "status": "submitted",
+        "field": "locality", "proposed_value": "Taitung", "status": "posted",
     }).json()["id"]
 
     ok = client.patch(f"/api/annotations/{ann_id}", headers=cur, json={"license": "CC-BY-4.0"})
     assert ok.status_code == 200, ok.text
     assert ok.json()["license"] == "CC-BY-4.0"
 
-    edit = client.patch(f"/api/annotations/{ann_id}", headers=rev, json={"proposed_value": "Taitung County"})
-    assert edit.status_code == 200
     denied = client.patch(f"/api/annotations/{ann_id}", headers=rev, json={"license": "CC0-1.0"})
     assert denied.status_code == 403
     assert denied.json()["detail"]
 
 
-def test_contributor_may_relicense_after_review(client):
+def test_contributor_may_relicense_after_verification(client):
     """iNaturalist's rule, and ours: what cannot be revoked is the copy a
     provider already took, not the record. So there is no status past which the
     contributor stops being able to change their own terms — the export they
@@ -320,19 +328,20 @@ def test_contributor_may_relicense_after_review(client):
     cur = auth_header(client, CURATOR)
     rev = auth_header(client, REVIEWER)
     ann_id = client.post("/api/occurrences/r2/annotations", headers=cur, json={
-        "field": "locality", "proposed_value": "Penghu", "status": "submitted",
+        "field": "locality", "proposed_value": "Penghu", "status": "posted",
     }).json()["id"]
-    client.patch(f"/api/annotations/{ann_id}", headers=rev, json={"status": "accepted"})
+    assert client.post(f"/api/annotations/{ann_id}/verify", headers=rev).status_code == 200
 
     after = client.patch(f"/api/annotations/{ann_id}", headers=cur, json={"license": "CC0-1.0"})
     assert after.status_code == 200, after.text
     assert after.json()["license"] == "CC0-1.0"
-    assert after.json()["status"] == "accepted", "relicensing must not disturb review state"
+    assert after.json()["verified_by"] is not None, "relicensing must not disturb verification"
 
-    client.patch(f"/api/annotations/{ann_id}", headers=rev, json={"status": "merged"})
-    merged = client.patch(f"/api/annotations/{ann_id}", headers=cur, json={"license": "CC-BY-4.0"})
-    assert merged.status_code == 200, merged.text
-    assert merged.json()["license"] == "CC-BY-4.0"
+    # Withdrawn is no exception either: the terms stay the contributor's.
+    client.patch(f"/api/annotations/{ann_id}", headers=cur, json={"status": "withdrawn"})
+    gone = client.patch(f"/api/annotations/{ann_id}", headers=cur, json={"license": "CC-BY-4.0"})
+    assert gone.status_code == 200, gone.text
+    assert gone.json()["license"] == "CC-BY-4.0"
 
 
 def test_relicensing_shows_in_the_next_export(client):
@@ -341,10 +350,10 @@ def test_relicensing_shows_in_the_next_export(client):
     cur = auth_header(client, CURATOR)
     rev = auth_header(client, REVIEWER)
     ann_id = client.post("/api/occurrences/r2/annotations", headers=cur, json={
-        "field": "locality", "proposed_value": "Kinmen", "status": "submitted",
+        "field": "locality", "proposed_value": "Kinmen", "status": "posted",
         "license": "CC-BY-NC-4.0",
     }).json()["id"]
-    client.patch(f"/api/annotations/{ann_id}", headers=rev, json={"status": "accepted"})
+    assert client.post(f"/api/annotations/{ann_id}/verify", headers=rev).status_code == 200
 
     def exported():
         body = client.get("/api/export/provider?dataset_name=DS-A", headers=rev).json()
@@ -403,14 +412,14 @@ def test_provider_export_keeps_our_id_and_theirs_apart(client, monkeypatch):
 def test_record_detail_never_ships_a_draft(client):
     """`GET /api/occurrences/{id}` is unauthenticated and edge-cached, so a
     draft in its payload is published however the page renders it. Drafts
-    belong on their owner's /me only; the submitted row beside it still ships."""
+    belong on their owner's /me only; the posted row beside it still ships."""
     from app.db import SessionLocal
     from app.models import Annotation
 
-    cur = auth_header(client, "curator@tbia.test")
+    cur = auth_header(client, "contributor@tbia.test")
     made = []
     try:
-        for status, value in (("draft", "Private Draft Place"), ("submitted", "Public Place")):
+        for status, value in (("draft", "Private Draft Place"), ("posted", "Public Place")):
             res = client.post("/api/occurrences/r7/annotations", headers=cur, json={
                 "field": "locality", "proposed_value": value, "status": status,
             })
