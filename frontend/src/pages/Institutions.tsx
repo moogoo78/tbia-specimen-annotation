@@ -109,8 +109,8 @@ function OrgCard({ kind, code, ent, statsById, defaultOpen, report }: {
             onClick={(e) => e.stopPropagation()} title={tr("report.title")}
             style={{ fontSize: 10, color: t.accent, textDecoration: "none", flexShrink: 0, fontFamily: t.mono }}>
             {tr("inst.annotations", { n: report.n_annotations })}
-            {report.by_status.submitted > 0 && (
-              <span style={{ color: t.warn }}> · {tr("inst.toReview", { n: report.by_status.submitted })}</span>
+            {report.by_state.consensus > 0 && (
+              <span style={{ color: t.warn }}> · {tr("inst.toReview", { n: report.by_state.consensus })}</span>
             )} →
           </Link>
         )}

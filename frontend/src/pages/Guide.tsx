@@ -107,7 +107,7 @@ export function Guide() {
         {/* 4 · 送出與回饋 */}
         <StepBlock n={4} icon="check" title={tr("guide.step4Title")} body={tr("guide.step4Body")}>
           <div style={{ border: `1px solid ${t.borderSoft}`, marginBottom: 10 }}>
-            {(["draft", "submitted", "accepted", "rejected", "merged"] as const).map((s) => (
+            {(["draft", "posted", "withdrawn"] as const).map((s) => (
               <div key={s} style={{
                 display: "flex", alignItems: "baseline", gap: 10, padding: "6px 10px",
                 borderBottom: `1px solid ${t.borderSoft}`, fontSize: 12,

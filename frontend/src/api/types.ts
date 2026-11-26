@@ -52,8 +52,12 @@ export interface OccurrenceDetail extends OccurrenceRow {
    *  Empty for every source without a rule — the gallery then just shows `media`. */
   media_sizes: MediaSize[];
   annotations: Annotation[];
+  /** Per field, how its shown value was reached (absent = nothing posted). */
+  field_states: Record<string, FieldState>;
   /** Determinations people have made of this specimen (never drafts). */
   identifications: Identification[];
+  /** How the current determination was reached; null = none posted. */
+  identification_state: FieldState | null;
   /** Most recent AI transcription request for this record (null = never queued). */
   transcribe: TranscribeState | null;
 }
@@ -143,10 +147,36 @@ export interface Annotation {
   license: string;
   contributor_id: number;
   contributor_name: string | null;
-  reviewed_by: number | null;
-  reviewed_at: string | null;
+  /** Carries the field's shown value — verified, or the community's
+   *  (backend app/consensus.py). Never computed in the browser. */
+  is_current: boolean;
+  verified_by: number | null;
+  verified_at: string | null;
+  /** Present on a record's history (and single-row responses). */
+  disagreements?: Disagreement[];
   created: string;
   modified: string;
+}
+
+/** Contribution states: nobody reviews a post. */
+export type ContributionStatus = "draft" | "posted" | "withdrawn";
+
+/** Someone saying a posted value is wrong. `user_name` null = not opted in. */
+export interface Disagreement {
+  user_id: number;
+  user_name: string | null;
+  comment: string | null;
+  created: string | null;
+}
+
+/** How a field's shown value was reached. `disputed`: nobody's value scores
+ *  above zero, so the record keeps the provider's own. */
+export interface FieldState {
+  basis: "verified" | "consensus" | "disputed";
+  shown_id: number | null;
+  votes: number;
+  disagree: number;
+  n_values: number;
 }
 
 /** An annotation with its specimen put back beside it. The occurrence lives in
@@ -168,8 +198,9 @@ export interface ContributorProfile {
   name: string | null;
   anonymous: boolean;
   orcid: string | null;
-  n_submitted: number;
-  n_accepted: number;
+  /** Posts they still stand behind, and those the records now show. */
+  n_posted: number;
+  n_current: number;
   n_records: number;
   first: string | null;
   last: string | null;
@@ -245,17 +276,21 @@ export interface DevLoginConfig { enabled: boolean; users: DevUser[]; }
 // `display_name` is ORCID's and is refreshed from it at every sign-in;
 // `public_display_name` is the name the user chose to be published under,
 // null meaning "use the ORCID one". Only the pair's *result* is ever public.
-export interface User { id: number; orcid?: string | null; email?: string | null; display_name: string; public_display_name?: string | null; role: string; is_identifier?: boolean; show_in_ranking?: boolean; default_license?: string; }
+export interface User { id: number; orcid?: string | null; email?: string | null; display_name: string; public_display_name?: string | null; role: string; institution_code?: string | null; is_identifier?: boolean; show_in_ranking?: boolean; default_license?: string; }
 
 // A user as the admin user list shows it (GET /api/admin/users).
 export interface AdminUser {
   id: number; orcid?: string | null; email?: string | null; display_name: string;
   public_display_name?: string | null; show_in_ranking: boolean; role: string; is_identifier: boolean;
+  /** The registry code a curator speaks for (e.g. HAST); null = none. */
+  institution_code?: string | null;
   created?: string | null; last_login_at?: string | null;
-  // Non-draft rows; "accepted" = accepted + merged.
-  n_annotations: number; n_annotations_accepted: number;
-  n_identifications: number; n_identifications_accepted: number;
+  // Posted rows; "current" = those carrying their field's shown value.
+  n_annotations: number; n_annotations_current: number;
+  n_identifications: number; n_identifications_current: number;
 }
+export type Role = "contributor" | "curator" | "admin";
+export interface AdminUserPatch { role?: Role; institution_code?: string; is_identifier?: boolean }
 export type AdminUserSort = "name" | "created" | "last_login" | "annotations" | "identifications";
 // GET /api/admin/users/{id}. Drafts are counted in the by-status maps, never listed.
 export interface AdminUserDetail {
@@ -272,8 +307,8 @@ export interface Volunteer {
   user_id: number;
   name: string | null;
   anonymous: boolean;
-  n_submitted: number;
-  n_accepted: number;
+  n_posted: number;
+  n_current: number;
   n_records: number;
 }
 export type VolunteerRange = "all" | "month";
@@ -515,22 +550,25 @@ export const emptyFilters = (): Filters => ({
 });
 
 // ── Institution annotation report (api/reports.py) ────────────────────────
-/** Per-status counts. `draft` is never present: the report is public. */
+/** Per-state counts. `draft` is never present: the report is public.
+ *  consensus = the community value, not yet verified (the curator's queue);
+ *  other = a posted value that is not the shown one. */
 export interface ReportStatusCounts {
-  submitted: number; accepted: number; rejected: number; merged: number; total: number;
+  verified: number; consensus: number; other: number; withdrawn: number; total: number;
 }
+export type ReportState = Exclude<keyof ReportStatusCounts, "total">;
 
 export interface ReportIndexRow {
   kind: SourceKind; code: string; name: string;
-  n_annotations: number; n_records: number; by_status: ReportStatusCounts;
+  n_annotations: number; n_records: number; by_state: ReportStatusCounts;
 }
 
 export interface InstitutionReport {
   kind: SourceKind; code: string; name: string;
   n_datasets: number;
-  /** Distinct annotated records, and how many still hold a submitted row. */
-  n_records: number; n_records_pending: number;
-  by_status: ReportStatusCounts;
+  /** Distinct annotated records, and how many hold an unverified community value. */
+  n_records: number; n_records_unverified: number;
+  by_state: ReportStatusCounts;
   by_field: (ReportStatusCounts & { field: string })[];
   by_dataset: (ReportStatusCounts & { tbia_dataset_id: string; dataset_name: string | null; n_records: number })[];
   /** `contributor_name` null = not opted in to being named (models.public_name). */
@@ -550,12 +588,12 @@ export interface ReportRecord {
   n_media: number;
   n_annotations: number;
   /** Counts only the annotations matching the list's filters. */
-  by_status: ReportStatusCounts;
+  by_state: ReportStatusCounts;
   fields: string[];
   last_modified: string | null;
 }
 
-export interface ReportFilters { status?: string; field?: string; tbia_dataset_id?: string }
+export interface ReportFilters { state?: ReportState; field?: string; tbia_dataset_id?: string }
 
 /** One determination of a specimen — DwC's Identification class. A person's
  *  judgement, never a transcription (backend/app/models.py `Identification`).
@@ -625,8 +663,10 @@ export interface Identification extends IdentificationTerms {
   contributor_id: number;
   /** null = not for publication (the contributor has not opted in). */
   contributor_name: string | null;
-  reviewed_by: number | null;
-  reviewed_at: string | null;
+  is_current: boolean;
+  verified_by: number | null;
+  verified_at: string | null;
+  disagreements?: Disagreement[];
   created: string | null;
   modified: string | null;
 }

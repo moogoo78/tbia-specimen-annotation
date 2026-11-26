@@ -26,7 +26,7 @@ function Row({ c, byline }: { c: Contribution; byline?: boolean }) {
         <span style={{ fontFamily: t.mono, fontSize: 10, color: t.fgMuted }}>{c.field}</span>
         {c.source !== "manual" && <Icon name="spark" size={10} />}
         <span style={{ flex: 1 }} />
-        <StatusPill status={c.status} />
+        <StatusPill row={c} />
       </div>
       <div style={{ fontSize: 11, marginTop: 1, wordBreak: "break-word" }}>
         <span style={{ color: t.fgSubtle, textDecoration: "line-through" }}>{c.original_value || "∅"}</span>
@@ -87,16 +87,16 @@ export function ContributionList({ items, byline, empty }: {
   );
 }
 
-/** Submitted / accepted / records, in the board's own vocabulary so a profile
- *  and the row it was opened from read as the same three numbers. */
+/** Shown / posted / records, in the board's own vocabulary so a profile and
+ *  the row it was opened from read as the same three numbers. */
 export function ContributionStats({ profile }: {
-  profile: { n_submitted: number; n_accepted: number; n_records: number; first?: string | null };
+  profile: { n_posted: number; n_current: number; n_records: number; first?: string | null };
 }) {
   const { t: tr } = useTranslation();
   return (
     <div style={{ display: "flex", gap: 18, flexWrap: "wrap", margin: "8px 0 14px", fontSize: 11, color: t.fgMuted }}>
-      <Stat n={profile.n_accepted} label={tr("vol.accepted")} tone={t.ok} />
-      <Stat n={profile.n_submitted} label={tr("vol.submitted")} />
+      <Stat n={profile.n_current} label={tr("vol.current")} tone={t.ok} />
+      <Stat n={profile.n_posted} label={tr("vol.posted")} />
       <Stat n={profile.n_records} label={tr("vol.records")} />
       {profile.first && (
         <div>

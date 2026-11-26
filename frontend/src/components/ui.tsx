@@ -49,17 +49,40 @@ export function TypeTag({ value, filled }: { value?: string | null; filled?: boo
   );
 }
 
-const STATUS_TONE: Record<string, string> = {
-  draft: t.fgMuted, submitted: t.warn, accepted: t.ok, rejected: t.danger, merged: t.accent,
+/** What a contribution currently *is*, from the server's flags — never from a
+ *  client-side vote count (backend app/consensus.py owns the rule). A posted
+ *  row is verified, carries the community value, or is not the shown one. */
+export type ContributionState = "draft" | "withdrawn" | "verified" | "consensus" | "other";
+
+export function contributionState(row: {
+  status: string; is_current?: boolean; verified_at?: string | null;
+}): ContributionState {
+  if (row.status === "draft") return "draft";
+  if (row.status === "withdrawn") return "withdrawn";
+  if (row.verified_at) return "verified";
+  return row.is_current ? "consensus" : "other";
+}
+
+const STATE_TONE: Record<ContributionState, string> = {
+  draft: t.fgMuted, withdrawn: t.fgSubtle, verified: t.ok, consensus: t.accent, other: t.fgMuted,
 };
 
-export function StatusPill({ status }: { status: string }) {
+export function stateLabel(tr: (k: string) => string, s: ContributionState): string {
+  return s === "draft" || s === "withdrawn" ? tr(`status.${s}`) : tr(`community.${s}`);
+}
+
+/** The state of one contribution. Pass the row; `status` alone is accepted for
+ *  the few callers that only have a status (drafts, withdrawn). */
+export function StatusPill({ status, row }: {
+  status?: string;
+  row?: { status: string; is_current?: boolean; verified_at?: string | null };
+}) {
   const { t: tr } = useTranslation();
-  const c = STATUS_TONE[status] || t.fgMuted;
+  const s = contributionState(row ?? { status: status ?? "posted" });
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: t.fg }}>
-      <span style={{ width: 6, height: 6, borderRadius: 3, background: c }} />
-      {tr(`status.${status}`)}
+      <span style={{ width: 6, height: 6, borderRadius: 3, background: STATE_TONE[s] }} />
+      {stateLabel(tr, s)}
     </span>
   );
 }

@@ -13,7 +13,7 @@ import { IdentificationCard } from "../components/IdentificationPanel";
 
 const PAGE = 50;
 // Draft last: it is the one status that is not a contribution yet.
-const STATUSES = ["submitted", "accepted", "merged", "rejected", "draft"];
+const STATUSES = ["posted", "draft", "withdrawn"];
 
 // 個人貢獻 — everything about *your own* participation, and nothing about
 // anyone else's.
@@ -49,7 +49,7 @@ export function MyContributions() {
 
   const summary = page.data?.summary ?? {};
   const items = page.data?.items ?? [];
-  // A filter change must also reset the page, or picking "accepted" lands you
+  // A filter change must also reset the page, or picking "withdrawn" lands you
   // on the third page of a two-page list.
   const pick = (s: string | null) => { setStatus(s); setOffset(0); };
 
@@ -112,7 +112,7 @@ export function MyContributions() {
       {/* Neither personal nor public: a role's controls. Absent for everyone
           who does not hold the role. */}
       <div style={{ maxWidth: 720 }}>
-        <AdminSection role={user.role} />
+        <AdminSection role={user.role} institution={user.institution_code} />
       </div>
     </div>
   );

@@ -213,8 +213,8 @@ function TopVolunteers() {
             }}>
               {contributorLabel(tr, v.name, v.user_id)}
             </span>
-            <span style={{ fontFamily: t.mono, fontSize: 11, fontWeight: 600, color: t.ok }}>{v.n_accepted.toLocaleString()}</span>
-            <span style={{ fontSize: 10, color: t.fgSubtle }}>{tr("vol.accepted")}</span>
+            <span style={{ fontFamily: t.mono, fontSize: 11, fontWeight: 600, color: t.ok }}>{v.n_current.toLocaleString()}</span>
+            <span style={{ fontSize: 10, color: t.fgSubtle }}>{tr("vol.current")}</span>
           </Link>
         ))}
         <Link to="/contributors" style={{

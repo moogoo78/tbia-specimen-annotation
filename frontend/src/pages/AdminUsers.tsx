@@ -1,9 +1,10 @@
-// 使用者管理 — admin only. Every user, what they have contributed, and the one
-// thing an admin sets about them: the identifier flag (backend api/users.py).
+// 使用者管理 — admin only. Every user, what they have contributed, and what only
+// an admin sets about them (backend api/users.py): the role, the institution a
+// curator verifies for, and the identifier flag.
 //
-// Role is shown, not edited — it still has no editing surface. Drafts are
-// counted in a user's detail but never listed: they are private working state
-// even from an admin (see the module docstring in api/users.py).
+// A curator is an institution account, so the role and the institution are set
+// together in the user's detail. Drafts are counted there but never listed:
+// they are private working state even from an admin.
 //
 // The selected user is `?u=<id>`, so a user's detail can be linked to and
 // survives a reload; the list's own filters stay in component state.
@@ -15,14 +16,14 @@ import { t } from "../design/tokens";
 import { Icon } from "../design/Icon";
 import { api } from "../api/client";
 import { useAuth } from "../auth";
-import type { AdminUser, AdminUserSort } from "../api/types";
+import type { AdminUser, AdminUserPatch, AdminUserSort, Role } from "../api/types";
 import { Spinner, StatusPill } from "../components/ui";
 import { Pager } from "../components/Contributions";
 import { IdentificationCard } from "../components/IdentificationPanel";
 
 const PAGE = 50;
-const ROLES = ["contributor", "reviewer", "admin"];
-const STATUS_ORDER = ["submitted", "accepted", "merged", "rejected", "draft"];
+const ROLES: Role[] = ["contributor", "curator", "admin"];
+const STATUS_ORDER = ["posted", "draft", "withdrawn"];
 
 const day = (iso?: string | null) => (iso ? iso.slice(0, 10) : "—");
 
@@ -83,7 +84,7 @@ export function AdminUsers() {
         <select value={role} onChange={(e) => filter(setRole)(e.target.value)}
           style={{ fontSize: 12, padding: "3px 6px", border: `1px solid ${t.border}`, fontFamily: t.sans, background: t.panel }}>
           <option value="">{tr("admin.allRoles")}</option>
-          {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+          {ROLES.map((r) => <option key={r} value={r}>{tr(`role.${r}`)}</option>)}
         </select>
         <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, cursor: "pointer" }}>
           <input type="checkbox" checked={onlyIdent} onChange={(e) => filter(setOnlyIdent)(e.target.checked)} />
@@ -144,23 +145,71 @@ function Th({ label, k, sort, onSort, right, center }: {
   );
 }
 
-/** The flag is set in place; the row and any open detail both refresh. */
-function IdentifierToggle({ u }: { u: AdminUser }) {
+/** One save path for everything an admin sets; the row and any open detail
+ *  both refresh, and so does the admin's own session if it was them. */
+function useUserSave(u: AdminUser) {
   const qc = useQueryClient();
   const { user: me, refreshUser } = useAuth();
-  const save = useMutation({
-    mutationFn: (on: boolean) => api.setIdentifier(u.id, on),
+  return useMutation({
+    mutationFn: (body: AdminUserPatch) => api.updateAdminUser(u.id, body),
     onSuccess: (next) => {
       qc.invalidateQueries({ queryKey: ["admin-users"] });
       qc.invalidateQueries({ queryKey: ["admin-user", u.id] });
       if (next.id === me?.id) refreshUser();  // your own flag moves your own form
     },
   });
+}
+
+function IdentifierToggle({ u }: { u: AdminUser }) {
+  const save = useUserSave(u);
   return (
     <input type="checkbox" data-identifier-toggle={u.id} checked={u.is_identifier} disabled={save.isPending}
       title={save.isError ? (save.error as Error).message : undefined}
       onClick={(e) => e.stopPropagation()}
-      onChange={(e) => save.mutate(e.target.checked)} />
+      onChange={(e) => save.mutate({ is_identifier: e.target.checked })} />
+  );
+}
+
+/** Role and institution. The server refuses your own role and an unknown
+ *  code; either refusal is shown under the controls. */
+function RoleEditor({ u }: { u: AdminUser }) {
+  const { t: tr } = useTranslation();
+  const { user: me } = useAuth();
+  const save = useUserSave(u);
+  const reg = useQuery({ queryKey: ["registry"], queryFn: api.registry, staleTime: 3_600_000 });
+  const sel: React.CSSProperties = {
+    fontSize: 12, padding: "2px 4px", border: `1px solid ${t.border}`, fontFamily: t.sans, background: t.panel, maxWidth: "100%",
+  };
+  const institutions = Object.entries(reg.data?.institutions ?? {})
+    .map(([code, e]) => ({ code, name: e.name }))
+    .sort((a, b) => a.code.localeCompare(b.code));
+  // Keep a code the registry no longer lists selectable, so it is visible.
+  if (u.institution_code && !institutions.some((i) => i.code === u.institution_code)) {
+    institutions.unshift({ code: u.institution_code, name: u.institution_code });
+  }
+  return (
+    <>
+      <select data-role-select={u.id} value={u.role} disabled={save.isPending || u.id === me?.id} style={sel}
+        onChange={(e) => save.mutate({ role: e.target.value as Role })}>
+        {ROLES.map((r) => <option key={r} value={r}>{tr(`role.${r}`)}</option>)}
+      </select>
+      {(u.role === "curator" || u.institution_code) && (
+        <select data-institution-select={u.id} value={u.institution_code ?? ""} disabled={save.isPending}
+          style={{ ...sel, marginTop: 4, display: "block" }}
+          onChange={(e) => save.mutate({ institution_code: e.target.value })}>
+          <option value="">{tr("admin.noInstitution")}</option>
+          {institutions.map((i) => <option key={i.code} value={i.code}>{i.code} · {i.name}</option>)}
+        </select>
+      )}
+      {u.role === "curator" && !u.institution_code && (
+        <div style={{ fontSize: 10, color: t.warn, marginTop: 2 }}>{tr("admin.curatorNeedsInstitution")}</div>
+      )}
+      {save.isError && (
+        <div style={{ fontSize: 10, color: t.danger, marginTop: 2 }}>
+          {tr("admin.saveFailed")}: {(save.error as Error).message}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -175,17 +224,33 @@ function UserRow({ u, on, onSelect }: { u: AdminUser; on: boolean; onSelect: () 
           {u.orcid ?? u.email ?? `#${u.id}`}
         </div>
       </td>
-      <td style={{ ...td, fontFamily: t.mono, fontSize: 11, color: u.role === "contributor" ? t.fgMuted : t.fg }}>{u.role}</td>
+      <td style={{ ...td, fontSize: 11, color: u.role === "contributor" ? t.fgMuted : t.fg, whiteSpace: "nowrap" }}>
+        <RoleLabel u={u} />
+      </td>
       <td style={{ ...td, textAlign: "center" }}><IdentifierToggle u={u} /></td>
-      <td style={num}><Counts n={u.n_annotations} ok={u.n_annotations_accepted} /></td>
-      <td style={num}><Counts n={u.n_identifications} ok={u.n_identifications_accepted} /></td>
+      <td style={num}><Counts n={u.n_annotations} ok={u.n_annotations_current} /></td>
+      <td style={num}><Counts n={u.n_identifications} ok={u.n_identifications_current} /></td>
       <td style={{ ...num, color: t.fgMuted, fontSize: 11 }}>{day(u.created)}</td>
       <td style={{ ...num, color: t.fgMuted, fontSize: 11 }}>{day(u.last_login_at)}</td>
     </tr>
   );
 }
 
-/** "accepted / all non-draft" */
+function RoleLabel({ u }: { u: AdminUser }) {
+  const { t: tr } = useTranslation();
+  return (
+    <>
+      {tr(`role.${u.role}`)}
+      {u.role === "curator" && (
+        <span style={{ fontFamily: t.mono, marginLeft: 4, color: u.institution_code ? t.fgMuted : t.warn }}>
+          {u.institution_code ?? "?"}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** "shown / all posted" */
 function Counts({ n, ok }: { n: number; ok: number }) {
   if (!n) return <span style={{ color: t.fgSubtle }}>0</span>;
   return <span><span style={{ color: t.ok, fontWeight: 600 }}>{ok.toLocaleString()}</span><span style={{ color: t.fgSubtle }}> / {n.toLocaleString()}</span></span>;
@@ -220,7 +285,7 @@ function UserDetail({ id, onClose }: { id: number; onClose: () => void }) {
             ? <a href={`https://orcid.org/${u.orcid}`} target="_blank" rel="noreferrer noopener" style={{ color: t.accent, fontFamily: t.mono }}>{u.orcid} ↗</a>
             : <span style={{ color: t.fgSubtle }}>—</span>)}
           {u.email && fact(tr("admin.email"), <span style={{ fontFamily: t.mono }}>{u.email}</span>)}
-          {fact(tr("admin.colRole"), <span style={{ fontFamily: t.mono }}>{u.role}</span>)}
+          {fact(tr("admin.colRole"), <div><RoleEditor u={u} /></div>)}
           {fact(tr("admin.colIdentifier"), <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
             <IdentifierToggle u={u} />{u.is_identifier ? tr("admin.yes") : tr("admin.no")}
           </label>)}

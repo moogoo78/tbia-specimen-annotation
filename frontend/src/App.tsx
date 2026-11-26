@@ -45,7 +45,7 @@ export default function App() {
         <Route path="/species" element={<Species />} />
         <Route path="/institutions" element={<Institutions />} />
         {/* What has been annotated on one institution's records, for the
-            provider to check and a reviewer to work through. `code` is a
+            provider to check and its curator to verify. `code` is a
             registry code, optionally kind-qualified (`aggregators:XX`). */}
         <Route path="/institutions/:code/report" element={<InstitutionReport />} />
         <Route path="/contributors" element={<Volunteers />} />

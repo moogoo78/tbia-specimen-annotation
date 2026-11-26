@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { t } from "../design/tokens";
 import { Icon } from "../design/Icon";
 import { api } from "../api/client";
-import type { ExtractedField, OccurrenceDetail } from "../api/types";
+import type { ExtractedField, FieldState, OccurrenceDetail } from "../api/types";
 import { useAuth } from "../auth";
 import { Button, CompletenessDots, GroupTag, SourceTag, Spinner, StatusPill, WorkPanel, catalogLabel, fieldGrid } from "../components/ui";
 import { MediaGallery } from "../components/MediaGallery";
@@ -13,6 +13,7 @@ import { IdentificationPanel, TAXON_RANK_OPTIONS, canIdentify } from "../compone
 import { LICENSES, LICENSE_LABELS, LICENSE_URIS, SHOW_LICENSE_UI, asLicense, licenseLabel } from "../licenses";
 import type { License } from "../licenses";
 import { contributorLabel, isAnonymous } from "../contributors";
+import { CommunityActions, DisagreementList, FieldStateBadge, useCanVerify } from "../components/Community";
 
 // Annotatable form, mirroring docs/annotation-schema.md (parts + widgets).
 type Widget = "input" | "textarea" | "select" | "date" | "dms";
@@ -194,9 +195,10 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
   const r = q.data;
   // The annotations, indexed by the field each one answers, so the record's own
   // fields can show what has been contributed to them.
-  const enrich = enrichments(r.annotations);
+  const enrich = enrichments(r.annotations, r.field_states);
 
   return (
+    <FieldStates.Provider value={r.field_states ?? {}}>
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, background: t.panelAlt, overflow: "auto" }}>
       {/* header strip */}
       <div style={{ padding: "10px 16px", background: t.panel, borderBottom: `1px solid ${t.border}`, display: "flex", gap: 12, alignItems: "flex-start" }}>
@@ -229,7 +231,7 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
             <span style={{ color: t.fgMuted, fontSize: 13, fontWeight: 400 }}> {r.name_author}</span>
             {enrich["annotationScientificName"] && (
               <span style={{ marginLeft: 8, verticalAlign: "middle" }}>
-                <StatusPill status={enrich["annotationScientificName"].status} />
+                <FieldStateBadge state={r.field_states?.["annotationScientificName"]} />
               </span>
             )}
           </h2>
@@ -339,6 +341,7 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
         </>}
       </div>
     </div>
+    </FieldStates.Provider>
   );
 }
 
@@ -557,21 +560,23 @@ function Taxonomy({ r }: { r: OccurrenceDetail }) {
 // until now a filled gap only showed up as a row in the annotation history,
 // while the field it filled still read "missing".
 //
-// "Latest" is per field, and the detail payload arrives `created desc`, so the
-// first row for a field is the newest. Two statuses are skipped rather than
-// shown: `draft` is private working state that has no business on a public
-// page, and `rejected` is a reviewer having said no — displaying either as the
-// specimen's value would publish something nobody stands behind.
+// Which row a field shows is the server's decision (backend app/consensus.py,
+// shipped as `field_states[field].shown_id`): the curator-verified value, else
+// the community's. A *disputed* field — nobody's value has more support than
+// objection — overlays nothing and keeps the provider's own value, and so does
+// one with nothing posted. Drafts never reach this payload at all.
 type Enrichment = OccurrenceDetail["annotations"][number];
+// The record's field states, for the badge beside each overlaid value.
+const FieldStates = createContext<Record<string, FieldState>>({});
 
-const OVERLAY_SKIP = new Set(["draft", "rejected"]);
-
-function enrichments(annotations: OccurrenceDetail["annotations"]): Record<string, Enrichment> {
+function enrichments(annotations: OccurrenceDetail["annotations"],
+                     states: OccurrenceDetail["field_states"] | undefined): Record<string, Enrichment> {
   const out: Record<string, Enrichment> = {};
-  for (const a of annotations) {
-    if (OVERLAY_SKIP.has(a.status)) continue;
-    if (!a.proposed_value) continue;
-    if (!out[a.field]) out[a.field] = a;
+  const byId = new Map(annotations.map((a) => [a.id, a]));
+  for (const [field, st] of Object.entries(states ?? {})) {
+    if (st.basis === "disputed" || st.shown_id == null) continue;
+    const a = byId.get(st.shown_id);
+    if (a?.proposed_value) out[field] = a;
   }
   return out;
 }
@@ -598,12 +603,13 @@ function coordinateAnnotation(e: Record<string, Enrichment>): Enrichment | undef
  *  the chain recorded something else. */
 function Enriched({ a, original, mono }: { a: Enrichment; original?: unknown; mono?: boolean }) {
   const { t: tr } = useTranslation();
+  const state = useContext(FieldStates)[a.field];
   const had = original != null && original !== "";
   return (
     <span>
       <span style={{ fontWeight: 600, fontFamily: mono ? t.mono : undefined }}>{a.proposed_value}</span>
       <span style={{ marginLeft: 6, display: "inline-flex", alignItems: "baseline", gap: 4 }}>
-        <StatusPill status={a.status} />
+        <FieldStateBadge state={state} />
       </span>
       <span style={{ display: "block", fontSize: 10, color: t.fgSubtle, marginTop: 1 }}>
         {tr("detail.wasValue")}{" "}
@@ -840,10 +846,6 @@ function AnnotationPanel({ record }: { record: OccurrenceDetail }) {
       refresh();
     },
   });
-  const reviewMut = useMutation({
-    mutationFn: ({ annId, status }: { annId: number; status: string }) => api.updateAnnotation(annId, { status }),
-    onSuccess: refresh,
-  });
   // Relicensing an annotation already contributed — the contributor's own, at
   // any point in its life. What a provider already exported keeps the terms it
   // was exported with; this is what the next export will say.
@@ -853,7 +855,7 @@ function AnnotationPanel({ record }: { record: OccurrenceDetail }) {
     onSuccess: refresh,
   });
 
-  const isReviewer = user?.role === "reviewer" || user?.role === "admin";
+  const canVerify = useCanVerify(record);
 
   if (!user) {
     return (
@@ -861,7 +863,7 @@ function AnnotationPanel({ record }: { record: OccurrenceDetail }) {
         <div style={{ fontSize: 12, color: t.fgMuted }}>
           <Link to="/login" style={{ color: t.accent }}>{tr("annotate.loginToAnnotate")} →</Link>
         </div>
-        <History annotations={record.annotations} isReviewer={false} onReview={() => {}} />
+        <History record={record} canVerify={false} />
       </WorkPanel>
     );
   }
@@ -1023,14 +1025,13 @@ function AnnotationPanel({ record }: { record: OccurrenceDetail }) {
           )}
 
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
-            <Button primary small disabled={filled.length === 0 || createMut.isPending} onClick={() => createMut.mutate("submitted")}>{tr("annotate.submit")}</Button>
+            <Button primary small disabled={filled.length === 0 || createMut.isPending} onClick={() => createMut.mutate("posted")}>{tr("annotate.submit")}</Button>
             <Button small disabled={filled.length === 0 || createMut.isPending} onClick={() => createMut.mutate("draft")}>{tr("annotate.saveDraft")}</Button>
             {filled.length > 0 && <span style={{ fontSize: 10, color: t.fgSubtle, fontFamily: t.mono }}>{filled.length} {tr("annotate.fieldsFilled")}</span>}
           </div>
         </div>
 
-        <History annotations={record.annotations} isReviewer={isReviewer} userId={user.id}
-          onReview={(annId, status) => reviewMut.mutate({ annId, status })}
+        <History record={record} canVerify={canVerify} userId={user.id}
           onRelicense={(annId, license) => relicenseMut.mutate({ annId, license })} />
     </WorkPanel>
   );
@@ -1040,7 +1041,8 @@ function AnnotationPanel({ record }: { record: OccurrenceDetail }) {
 // One block for both AI routes, because they do the same job and the user only
 // needs to pick one:
 //   A. queue it — the server-side batch worker writes the proposals back as
-//      submitted annotations (arrives later, shows up in History).
+//      a proposal that fills the form below (arrives later; nothing is
+//      contributed until a person posts it).
 //   B. do it yourself — copy the prompt into your own AI chat, paste the JSON
 //      reply back (no platform API cost, results land in the form immediately).
 // Neither route contributes anything: both end in a *proposal* the contributor
@@ -1391,39 +1393,60 @@ function QueueStatus({ q }: { q: NonNullable<OccurrenceDetail["transcribe"]> }) 
   );
 }
 
-function History({ annotations, isReviewer, onReview, userId, onRelicense }: {
-  annotations: OccurrenceDetail["annotations"]; isReviewer: boolean;
-  onReview: (annId: number, status: string) => void;
+/** Every published row, grouped by field so a field's competing values read
+ *  together, the shown one first. Each posted row carries the community
+ *  actions (agree / disagree / withdraw / verify). */
+function History({ record, canVerify, userId, onRelicense }: {
+  record: OccurrenceDetail;
+  /** This user may verify on this record (a hint; the server checks). */
+  canVerify: boolean;
   /** The signed-in contributor, or undefined when nobody is. Only their own
    *  rows get the licence picker — nobody restates someone else's terms. */
   userId?: number;
   onRelicense?: (annId: number, license: License) => void;
 }) {
   const { t: tr } = useTranslation();
+  const annotations = useMemo(() => {
+    // Field by field (fields in order of first appearance, i.e. newest
+    // activity first); within a field the shown row first, then newest.
+    const order = new Map<string, number>();
+    record.annotations.forEach((a, i) => { if (!order.has(a.field)) order.set(a.field, i); });
+    return [...record.annotations].sort((x, y) =>
+      (order.get(x.field)! - order.get(y.field)!)
+      || (Number(y.is_current) - Number(x.is_current)));
+  }, [record.annotations]);
   if (annotations.length === 0) return null;
+  // Agreeing is posting the same value under your own name.
+  const agree = (a: Enrichment) => () => api.createAnnotation(String(record.id), {
+    field: a.field, proposed_value: a.proposed_value, original_value: a.original_value,
+    source: "manual", status: "posted",
+  });
   return (
     <div style={{ borderTop: `1px solid ${t.borderSoft}`, paddingTop: 8 }}>
       <div style={{ fontSize: 10, color: t.fgSubtle, marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.3 }}>{tr("annotate.history")}</div>
       {annotations.map((a) => (
-        <div key={a.id} style={{ padding: "4px 0", borderBottom: `1px solid ${t.borderSoft}`, fontSize: 11 }}>
+        <div key={a.id} data-history-row={a.id} style={{
+          padding: "4px 0", borderBottom: `1px solid ${t.borderSoft}`, fontSize: 11,
+          opacity: a.status === "withdrawn" ? 0.55 : 1,
+        }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span style={{ fontFamily: t.mono, fontSize: 10, color: t.fgMuted }}>{a.field}</span>
             <span style={{ flex: 1 }} />
             <SourceTag source={a.source} />
-            <StatusPill status={a.status} />
+            <StatusPill row={a} />
           </div>
-          <div style={{ marginTop: 1 }}>
+          <div style={{ marginTop: 1, textDecoration: a.status === "withdrawn" ? "line-through" : undefined }}>
             <span style={{ color: t.fgSubtle, textDecoration: "line-through" }}>{a.original_value || "∅"}</span>
             {" → "}<span style={{ fontWeight: 600 }}>{a.proposed_value}</span>
           </div>
+          <DisagreementList items={a.disagreements} userId={userId} />
           {a.note && <div style={{ color: t.fgMuted, fontSize: 10 }}>{a.note}</div>}
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
-            {/* The terms it was contributed under — a reviewer decides whether
-                to accept a value into the provider export, and the licence is
-                half of what that decision rests on. Its contributor can change
-                it here at any time, in any status: what an earlier export
-                delivered stays as delivered, and this sets what the next one
-                says. Everyone else reads it. */}
+            {/* The terms it was contributed under, which travel with the value
+                into the provider export. Its contributor can change it here at
+                any time, in any status: what an earlier export delivered stays
+                as delivered, and this sets what the next one says. Everyone
+                else reads it. */}
             {/* The byline opens that contributor's work. A name on a record was
                 the end of the trail; it is now the way into everything else
                 they have done. */}
@@ -1447,15 +1470,11 @@ function History({ annotations, isReviewer, onReview, userId, onRelicense }: {
             ) : (
               <span style={{ fontSize: 10, color: t.fgSubtle, fontFamily: t.mono }}>{licenseLabel(a.license)}</span>
             )}
-            {isReviewer && a.status === "submitted" && (
-              <span style={{ display: "flex", gap: 4, marginLeft: "auto" }}>
-                <Button small onClick={() => onReview(a.id, "accepted")}>{tr("annotate.accept")}</Button>
-                <Button small danger onClick={() => onReview(a.id, "rejected")}>{tr("annotate.reject")}</Button>
-              </span>
-            )}
-            {isReviewer && a.status === "accepted" && (
-              <Button small onClick={() => onReview(a.id, "merged")}>{tr("annotate.merge")}</Button>
-            )}
+            <CommunityActions kind="annotation" row={a} occurrenceId={String(record.id)}
+              canVerify={canVerify}
+              onAgree={a.proposed_value && !record.annotations.some((b) =>
+                b.contributor_id === userId && b.status === "posted" && b.field === a.field
+                && b.proposed_value === a.proposed_value) ? agree(a) : undefined} />
           </div>
         </div>
       ))}

@@ -5,15 +5,16 @@ import { useTranslation } from "react-i18next";
 import { t } from "../design/tokens";
 import { Icon } from "../design/Icon";
 import { api, getToken } from "../api/client";
-import type { Annotation, InstitutionReport as Report, ReportFilters, ReportRecord } from "../api/types";
+import type { Annotation, InstitutionReport as Report, ReportFilters, ReportRecord, ReportState } from "../api/types";
 import { useAuth } from "../auth";
-import { catalogLabel, Button, SourceTag, Spinner, StatusPill } from "../components/ui";
+import { catalogLabel, Button, SourceTag, Spinner, StatusPill, stateLabel } from "../components/ui";
+import { DisagreementList } from "../components/Community";
 import { MediaViewer } from "../components/MediaGallery";
 import { contributorLabel, isAnonymous } from "../contributors";
 import { licenseLabel } from "../licenses";
 
 // One institution's annotations, for the data provider that holds the records
-// and for the reviewer working through them. A summary on top; below it a
+// and for its curator verifying them. A summary on top; below it a
 // split pane — the annotated records on the left, the selected one on the
 // right with its specimen image beside each old → new value.
 //
@@ -22,22 +23,26 @@ import { licenseLabel } from "../licenses";
 // detail (`api.detail`), so the image and the history here are exactly what
 // /record/:id shows.
 //
-// Filter state and the selected record are the query string (`status`,
+// Rows are counted by *state* (backend api/reports.py): `consensus` is the
+// community value nobody has verified yet — the curator's queue — then
+// `verified`, `other` (posted but not the shown value), `withdrawn`.
+//
+// Filter state and the selected record are the query string (`state`,
 // `field`, `ds`, `r`), so a provider can be sent a link to precisely the rows
 // in question. Every write goes through `update()` — one URL write per handler.
 
-const STATUSES = ["submitted", "accepted", "merged", "rejected"] as const;
+const STATES: ReportState[] = ["consensus", "verified", "other", "withdrawn"];
+const isState = (v: string | null): v is ReportState => !!v && (STATES as string[]).includes(v);
 const PAGE = 50;
 
 export function InstitutionReport() {
   const { code = "" } = useParams();
   const { t: tr } = useTranslation();
   const { user } = useAuth();
-  const isReviewer = user?.role === "reviewer" || user?.role === "admin";
   const [sp, setSp] = useSearchParams();
 
   const filters: ReportFilters = {
-    status: sp.get("status") || undefined,
+    state: isState(sp.get("state")) ? sp.get("state") as ReportState : undefined,
     field: sp.get("field") || undefined,
     tbia_dataset_id: sp.get("ds") || undefined,
   };
@@ -52,7 +57,7 @@ export function InstitutionReport() {
     setSp(next, { replace: true });
   }, [sp, setSp]);
   // A filter change resets the page and the selection, in the same write.
-  const setFilter = (k: "status" | "field" | "ds", v: string | null) =>
+  const setFilter = (k: "state" | "field" | "ds", v: string | null) =>
     update({ [k]: sp.get(k) === v ? null : v, offset: null, r: null });
 
   const summary = useQuery({ queryKey: ["report", code], queryFn: () => api.institutionReport(code) });
@@ -78,6 +83,8 @@ export function InstitutionReport() {
     return <div style={{ padding: 16, fontSize: 12, color: t.fgMuted }}>{tr("report.notFound")}</div>;
   }
   const s = summary.data;
+  // This institution's own curator, or an admin (the server checks again).
+  const isReviewer = user?.role === "admin" || (user?.role === "curator" && user.institution_code === s.code);
 
   return (
     <div style={{ flex: 1, overflow: "auto", display: "flex", flexDirection: "column" }}>
@@ -87,7 +94,7 @@ export function InstitutionReport() {
           offset={offset} selected={selected} filters={filters}
           onSelect={(id) => update({ r: id })}
           onPage={(o) => update({ offset: o ? String(o) : null, r: null })}
-          onClear={() => update({ status: null, field: null, ds: null, offset: null, r: null })} />
+          onClear={() => update({ state: null, field: null, ds: null, offset: null, r: null })} />
         <div style={{ flex: "1 1 520px", minWidth: 0 }}>
           {selected
             ? <ReviewPane id={selected} code={code} isReviewer={isReviewer} onMove={move} />
@@ -115,11 +122,11 @@ function Tile({ label, value, tone, active, onClick }: {
   );
 }
 
-const TONE: Record<string, string> = { submitted: t.warn, accepted: t.ok, rejected: t.danger, merged: t.accent };
+const TONE: Record<ReportState, string> = { consensus: t.warn, verified: t.ok, other: t.fgMuted, withdrawn: t.fgSubtle };
 
 function Summary({ s, filters, onFilter, isReviewer }: {
   s: Report; filters: ReportFilters; isReviewer: boolean;
-  onFilter: (k: "status" | "field" | "ds", v: string | null) => void;
+  onFilter: (k: "state" | "field" | "ds", v: string | null) => void;
 }) {
   const { t: tr } = useTranslation();
   const th: React.CSSProperties = { textAlign: "right", fontWeight: 500, color: t.fgMuted, padding: "3px 6px", fontSize: 10 };
@@ -153,12 +160,12 @@ function Summary({ s, filters, onFilter, isReviewer }: {
       </div>
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-        <Tile label={tr("report.total")} value={s.by_status.total}
-          active={!filters.status} onClick={() => onFilter("status", null)} />
-        <Tile label={tr("report.pendingRecords")} value={s.n_records_pending} tone={t.warn} />
-        {STATUSES.map((st) => (
-          <Tile key={st} label={tr(`status.${st}`)} value={s.by_status[st]} tone={TONE[st]}
-            active={filters.status === st} onClick={() => onFilter("status", st)} />
+        <Tile label={tr("report.total")} value={s.by_state.total}
+          active={!filters.state} onClick={() => onFilter("state", null)} />
+        <Tile label={tr("report.pendingRecords")} value={s.n_records_unverified} tone={t.warn} />
+        {STATES.map((st) => (
+          <Tile key={st} label={stateLabel(tr, st)} value={s.by_state[st]} tone={TONE[st]}
+            active={filters.state === st} onClick={() => onFilter("state", st)} />
         ))}
       </div>
 
@@ -167,14 +174,14 @@ function Summary({ s, filters, onFilter, isReviewer }: {
           <table style={{ borderCollapse: "collapse", width: "100%" }}>
             <thead><tr>
               <th style={{ ...th, textAlign: "left" }}>{tr("annotate.field")}</th>
-              {STATUSES.map((st) => <th key={st} style={th}>{tr(`status.${st}`)}</th>)}
+              {STATES.map((st) => <th key={st} style={th}>{stateLabel(tr, st)}</th>)}
               <th style={th}>{tr("report.total")}</th>
             </tr></thead>
             <tbody>
               {s.by_field.map((f) => (
                 <tr key={f.field} onClick={() => onFilter("field", f.field)} style={row(filters.field === f.field)}>
                   <td style={{ ...td, textAlign: "left", color: t.accent }}>{f.field}</td>
-                  {STATUSES.map((st) => <td key={st} style={{ ...td, color: f[st] ? TONE[st] : t.fgSubtle }}>{f[st] || "·"}</td>)}
+                  {STATES.map((st) => <td key={st} style={{ ...td, color: f[st] ? TONE[st] : t.fgSubtle }}>{f[st] || "·"}</td>)}
                   <td style={{ ...td, fontWeight: 600 }}>{f.total}</td>
                 </tr>
               ))}
@@ -187,7 +194,7 @@ function Summary({ s, filters, onFilter, isReviewer }: {
             <thead><tr>
               <th style={{ ...th, textAlign: "left" }}>{tr("report.dataset")}</th>
               <th style={th}>{tr("report.records")}</th>
-              <th style={th}>{tr("status.submitted")}</th>
+              <th style={th}>{tr("community.consensus")}</th>
               <th style={th}>{tr("report.total")}</th>
               {isReviewer && <th style={th} />}
             </tr></thead>
@@ -198,7 +205,7 @@ function Summary({ s, filters, onFilter, isReviewer }: {
                   <td style={{ ...td, textAlign: "left", fontFamily: t.sans, maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                     title={d.dataset_name ?? ""}>{d.dataset_name ?? d.tbia_dataset_id}</td>
                   <td style={td}>{d.n_records}</td>
-                  <td style={{ ...td, color: d.submitted ? t.warn : t.fgSubtle }}>{d.submitted || "·"}</td>
+                  <td style={{ ...td, color: d.consensus ? t.warn : t.fgSubtle }}>{d.consensus || "·"}</td>
                   <td style={{ ...td, fontWeight: 600 }}>{d.total}</td>
                   {isReviewer && (
                     <td style={td} onClick={(e) => e.stopPropagation()}>
@@ -246,7 +253,7 @@ function Panel({ title, narrow, children }: { title: string; narrow?: boolean; c
   );
 }
 
-/** A reviewer-only CSV, as a file. Both exports need the reviewer's bearer
+/** A curator-only CSV, as a file. Both exports need the curator's bearer
  *  token, which a plain link cannot carry, so it is fetched and saved. */
 function CsvButton({ path, filename, title, label }: {
   path: string; filename: string; title: string; label?: string;
@@ -282,14 +289,14 @@ function RecordList({ items, total, loading, offset, selected, filters, onSelect
   filters: ReportFilters; onSelect: (id: string) => void; onPage: (o: number) => void; onClear: () => void;
 }) {
   const { t: tr } = useTranslation();
-  const filtered = !!(filters.status || filters.field || filters.tbia_dataset_id);
+  const filtered = !!(filters.state || filters.field || filters.tbia_dataset_id);
   return (
     <div style={{ flex: "0 1 360px", minWidth: 280, borderRight: `1px solid ${t.border}`, display: "flex", flexDirection: "column" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 10px", background: t.panelAlt, borderBottom: `1px solid ${t.borderSoft}`, fontSize: 11 }}>
         <span style={{ fontWeight: 600 }}>{tr("report.recordsN", { n: total.toLocaleString() })}</span>
         {filtered && (
           <>
-            {[filters.status && tr(`status.${filters.status}`), filters.field, filters.tbia_dataset_id && tr("report.oneDataset")]
+            {[filters.state && stateLabel(tr, filters.state), filters.field, filters.tbia_dataset_id && tr("report.oneDataset")]
               .filter(Boolean).map((x) => (
                 <span key={String(x)} style={{ fontSize: 10, fontFamily: t.mono, border: `1px solid ${t.border}`, padding: "0 4px", color: t.fgMuted }}>{x}</span>
               ))}
@@ -323,9 +330,9 @@ function RecordList({ items, total, loading, offset, selected, filters, onSelect
                 </div>
                 <div style={{ fontSize: 10, fontFamily: t.mono, color: t.fgMuted }}>{catalogLabel(r) || r.occurrence_id}</div>
                 <div style={{ display: "flex", gap: 6, marginTop: 2, flexWrap: "wrap" }}>
-                  {STATUSES.filter((st) => r.by_status[st] > 0).map((st) => (
+                  {STATES.filter((st) => r.by_state[st] > 0).map((st) => (
                     <span key={st} style={{ fontSize: 10, color: TONE[st], fontFamily: t.mono }}>
-                      ● {r.by_status[st]} {tr(`status.${st}`)}
+                      ● {r.by_state[st]} {stateLabel(tr, st)}
                     </span>
                   ))}
                 </div>
@@ -371,7 +378,8 @@ function ReviewPane({ id, code, isReviewer, onMove }: {
     for (const a of anns) m.set(a.field, [...(m.get(a.field) ?? []), a]);
     return [...m.entries()];
   }, [anns]);
-  const pending = anns.filter((a) => a.status === "submitted");
+  // The queue: community values (current, posted) nobody has verified yet.
+  const pending = anns.filter((a) => a.status === "posted" && a.is_current && !a.verified_at);
   const [focus, setFocus] = useState(0);
   useEffect(() => setFocus(0), [id]);
 
@@ -381,14 +389,14 @@ function ReviewPane({ id, code, isReviewer, onMove }: {
     qc.invalidateQueries({ queryKey: ["reportRecords", code] });
   };
   const review = useMutation({
-    mutationFn: async (batch: { annId: number; status: string }[]) => {
-      for (const b of batch) await api.updateAnnotation(b.annId, { status: b.status });
+    mutationFn: async (batch: { annId: number; undo?: boolean }[]) => {
+      for (const b of batch) await api.verify("annotation", b.annId, b.undo);
     },
     onSuccess: refresh,
     onError: refresh,
   });
 
-  // j/k between records; a/r on the focused submitted row (reviewers only).
+  // j/k between records; v verifies the focused unverified row (curators only).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target;
@@ -396,9 +404,9 @@ function ReviewPane({ id, code, isReviewer, onMove }: {
       if (el instanceof Element && el.closest("input, textarea, select, [contenteditable]")) return;
       if (e.key === "j") onMove(1);
       else if (e.key === "k") onMove(-1);
-      else if (isReviewer && !review.isPending && (e.key === "a" || e.key === "r")) {
+      else if (isReviewer && !review.isPending && e.key === "v") {
         const target = pending[Math.min(focus, pending.length - 1)];
-        if (target) review.mutate([{ annId: target.id, status: e.key === "a" ? "accepted" : "rejected" }]);
+        if (target) review.mutate([{ annId: target.id }]);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -429,8 +437,8 @@ function ReviewPane({ id, code, isReviewer, onMove }: {
           {isReviewer && pending.length > 1 && (
             <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
               <Button small primary disabled={review.isPending}
-                onClick={() => review.mutate(pending.map((a) => ({ annId: a.id, status: "accepted" })))}>
-                {tr("report.acceptAll", { n: pending.length })}
+                onClick={() => review.mutate(pending.map((a) => ({ annId: a.id })))}>
+                {tr("report.verifyAll", { n: pending.length })}
               </Button>
             </div>
           )}
@@ -444,7 +452,7 @@ function ReviewPane({ id, code, isReviewer, onMove }: {
                 <DiffRow key={a.id} a={a} focused={a.id === focusedId}
                   onFocus={() => { const i = pending.findIndex((p) => p.id === a.id); if (i >= 0) setFocus(i); }}
                   isReviewer={isReviewer} busy={review.isPending}
-                  onReview={(status) => review.mutate([{ annId: a.id, status }])} />
+                  onReview={(undo) => review.mutate([{ annId: a.id, undo }])} />
               ))}
             </div>
           ))}
@@ -457,14 +465,16 @@ function ReviewPane({ id, code, isReviewer, onMove }: {
 
 function DiffRow({ a, focused, onFocus, isReviewer, busy, onReview }: {
   a: Annotation; focused: boolean; onFocus: () => void;
-  isReviewer: boolean; busy: boolean; onReview: (status: string) => void;
+  isReviewer: boolean; busy: boolean;
+  /** Verify (or, with `undo`, remove the verification). */
+  onReview: (undo: boolean) => void;
 }) {
   const { t: tr } = useTranslation();
   // An AI value that differs from what was sent is a human correction — the
-  // fact a reviewer most wants to see, since it says which reading to trust.
+  // fact a curator most wants to see, since it says which reading to trust.
   const corrected = a.ai_value != null && a.ai_value !== a.proposed_value;
   return (
-    <div data-diff={a.id} data-status={a.status} onClick={onFocus} style={{
+    <div data-diff={a.id} data-status={a.status} data-current={a.is_current ? "1" : "0"} onClick={onFocus} style={{
       padding: "6px 8px", borderBottom: `1px solid ${t.borderSoft}`,
       borderLeft: `3px solid ${focused ? t.warn : "transparent"}`,
     }}>
@@ -488,8 +498,9 @@ function DiffRow({ a, focused, onFocus, isReviewer, busy, onReview }: {
         </div>
       )}
       {a.note && <div style={{ fontSize: 10, color: t.fgMuted, marginTop: 2 }}>{a.note}</div>}
+      <DisagreementList items={a.disagreements} />
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, flexWrap: "wrap", fontSize: 10 }}>
-        <StatusPill status={a.status} />
+        <StatusPill row={a} />
         <SourceTag source={a.source} confidence={a.ai_value === a.proposed_value ? a.ai_confidence : null} />
         <Link to={`/contributors/${a.contributor_id}`} style={{
           color: t.fgSubtle, textDecoration: "none", fontStyle: isAnonymous(a.contributor_name) ? "italic" : "normal",
@@ -498,15 +509,12 @@ function DiffRow({ a, focused, onFocus, isReviewer, busy, onReview }: {
         </Link>
         <span style={{ color: t.fgSubtle, fontFamily: t.mono }}>{licenseLabel(a.license)}</span>
         <span style={{ color: t.fgSubtle, fontFamily: t.mono }}>{(a.modified || a.created || "").slice(0, 10)}</span>
-        {isReviewer && a.status === "submitted" && (
-          <span style={{ display: "flex", gap: 4, marginLeft: "auto" }}>
-            <Button small disabled={busy} onClick={() => onReview("accepted")}>{tr("annotate.accept")}</Button>
-            <Button small danger disabled={busy} onClick={() => onReview("rejected")}>{tr("annotate.reject")}</Button>
-          </span>
-        )}
-        {isReviewer && a.status === "accepted" && (
+        {isReviewer && a.status === "posted" && (
           <span style={{ marginLeft: "auto" }}>
-            <Button small disabled={busy} onClick={() => onReview("merged")}>{tr("annotate.merge")}</Button>
+            {a.verified_at
+              ? <Button small disabled={busy} onClick={() => onReview(true)}>{tr("community.unverify")}</Button>
+              : <Button small primary disabled={busy} title={tr("community.verifyHint")}
+                  onClick={() => onReview(false)}>{tr("community.verify")}</Button>}
           </span>
         )}
       </div>

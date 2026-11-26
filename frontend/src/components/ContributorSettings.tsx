@@ -224,10 +224,9 @@ function InstitutionRow({ d, isReviewer }: { d: import("../api/types").Dataset; 
 }
 
 
-/** Per-dataset completeness, with the reviewer's provider-export button beside
- *  each row. Neither personal nor public: the numbers are open data, but the
- *  control that acts on them is a reviewer's, so the whole panel lives in the
- *  personal page's 管理 section and renders for nobody else.
+/** Per-dataset completeness, with the provider-export button beside each row.
+ *  Admin only: a curator's exports are limited to their own institution, and
+ *  reach them from that institution's report (see `AdminSection`).
  */
 export function InstitutionPanel({ isReviewer }: { isReviewer: boolean }) {
   const { t: tr } = useTranslation();
@@ -254,10 +253,9 @@ export function InstitutionPanel({ isReviewer }: { isReviewer: boolean }) {
 /** The 管理 block: everything on this page that belongs to a role rather than
  *  to the person. Renders nothing for a plain contributor, so the personal page
  *  stays personal for the people it is mostly for. */
-export function AdminSection({ role }: { role: string }) {
+export function AdminSection({ role, institution }: { role: string; institution?: string | null }) {
   const { t: tr } = useTranslation();
-  const isReviewer = role === "reviewer" || role === "admin";
-  if (!isReviewer) return null;
+  if (role !== "curator" && role !== "admin") return null;
   return (
     <div style={{ marginTop: 20 }}>
       <h3 style={{
@@ -268,7 +266,23 @@ export function AdminSection({ role }: { role: string }) {
       </h3>
       {role === "admin" && <TranscribeRoutePolicy />}
       {role === "admin" && <IdentifierAdmin />}
-      <InstitutionPanel isReviewer={isReviewer} />
+      {role === "curator" && (
+        // A curator works on their own institution's records, and its report
+        // is where: the verification queue and both exports.
+        institution ? (
+          <Link to={`/institutions/${encodeURIComponent(institution)}/report`} data-curator-report style={{
+            display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", marginBottom: 14,
+            background: t.panel, border: `1px solid ${t.border}`, maxWidth: 620, textDecoration: "none", color: t.fg,
+          }}>
+            <Icon name="check" size={12} />
+            <span style={{ flex: 1, fontSize: 12 }}>{tr("dash.curatorReport", { code: institution })}</span>
+            <span style={{ color: t.accent }}>→</span>
+          </Link>
+        ) : (
+          <div style={{ fontSize: 11, color: t.warn, marginBottom: 14 }}>{tr("admin.curatorNeedsInstitution")}</div>
+        )
+      )}
+      {role === "admin" && <InstitutionPanel isReviewer />}
     </div>
   );
 }

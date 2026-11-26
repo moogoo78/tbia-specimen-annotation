@@ -24,7 +24,7 @@ import { ContributionList, Pager } from "../components/Contributions";
 // contributor #<id>" — and a contributor who set a public name is listed under
 // that, not their ORCID one.
 const FEED = 30;
-const STATUSES = ["submitted", "accepted", "merged", "rejected"];
+const STATUSES = ["posted", "withdrawn"];
 
 export function Volunteers() {
   const { t: tr } = useTranslation();
@@ -147,8 +147,8 @@ function Row({ v, header, isMe }: {
       }}>
         <span style={cells[0]}>{tr("vol.rank")}</span>
         <span style={cells[1]}>{tr("vol.volunteer")}</span>
-        <span style={cells[2]}>{tr("vol.accepted")}</span>
-        <span style={cells[3]}>{tr("vol.submitted")}</span>
+        <span style={cells[2]}>{tr("vol.current")}</span>
+        <span style={cells[3]}>{tr("vol.posted")}</span>
         <span style={cells[4]}>{tr("vol.records")}</span>
       </div>
     );
@@ -166,8 +166,8 @@ function Row({ v, header, isMe }: {
         title={v.anonymous ? tr("vol.anonymousHint") : undefined}>
         {contributorLabel(tr, v.name, v.user_id)}
       </span>
-      <span style={{ ...cells[2], fontWeight: 600, color: t.ok }}>{v.n_accepted.toLocaleString()}</span>
-      <span style={{ ...cells[3], color: t.fgMuted }}>{v.n_submitted.toLocaleString()}</span>
+      <span style={{ ...cells[2], fontWeight: 600, color: t.ok }}>{v.n_current.toLocaleString()}</span>
+      <span style={{ ...cells[3], color: t.fgMuted }}>{v.n_posted.toLocaleString()}</span>
       <span style={{ ...cells[4], color: t.fgMuted }}>{v.n_records.toLocaleString()}</span>
     </Link>
   );

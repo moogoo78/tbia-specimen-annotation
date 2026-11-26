@@ -19,8 +19,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   // Signed in, skip the browser's HTTP cache. The server answers every
   // authenticated request `private, no-store` already, but a public read made
   // *before* signing in sits in that cache for `max-age` (keyed on the URL, not
-  // the Authorization header), so a reviewer's refetch right after an accept
-  // would be handed the pre-review copy and the change would look lost.
+  // the Authorization header), so a refetch right after posting, disagreeing
+  // or verifying would be handed the earlier copy and the change would look lost.
   const cache: RequestCache | undefined = token ? "no-store" : options.cache;
   const res = await fetch(`/api${path}`, { ...options, headers, cache });
   if (!res.ok) {
@@ -198,7 +198,7 @@ export const api = {
     request<import("./types").InstitutionReport>(`/reports/institutions/${encodeURIComponent(code)}`),
   reportRecords: (code: string, f: import("./types").ReportFilters, limit = 50, offset = 0) => {
     const p = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-    for (const k of ["status", "field", "tbia_dataset_id"] as const) if (f[k]) p.set(k, f[k]!);
+    for (const k of ["state", "field", "tbia_dataset_id"] as const) if (f[k]) p.set(k, f[k]!);
     return request<{ total: number; items: import("./types").ReportRecord[]; limit: number; offset: number }>(
       `/reports/institutions/${encodeURIComponent(code)}/records?${p}`);
   },
@@ -270,9 +270,10 @@ export const api = {
     return request<{ total: number; items: import("./types").AdminUser[] }>(`/admin/users?${qs}`);
   },
   adminUser: (id: number) => request<import("./types").AdminUserDetail>(`/admin/users/${id}`),
-  setIdentifier: (id: number, is_identifier: boolean) =>
+  /** Role, institution (a registry code; "" clears it), identifier flag. */
+  updateAdminUser: (id: number, body: import("./types").AdminUserPatch) =>
     request<import("./types").AdminUser>(`/admin/users/${id}`, {
-      method: "PATCH", body: JSON.stringify({ is_identifier }),
+      method: "PATCH", body: JSON.stringify(body),
     }),
   transcribeConfig: () =>
     request<import("./types").TranscribeConfig>("/transcribe/config"),
@@ -302,6 +303,13 @@ export const api = {
     request<import("./types").Annotation>(`/annotations/${annId}`, {
       method: "PATCH", body: JSON.stringify(body),
     }),
+  /** Disagree (or, with `undo`, retract) / verify (curators, own institution). */
+  disagree: (kind: ContributionKind, id: number, comment?: string, undo = false) =>
+    request<unknown>(`/${kind}s/${id}/disagree`, undo ? { method: "DELETE" } : {
+      method: "POST", body: JSON.stringify({ comment: comment || null }),
+    }),
+  verify: (kind: ContributionKind, id: number, undo = false) =>
+    request<unknown>(`/${kind}s/${id}/verify`, { method: undo ? "DELETE" : "POST" }),
   taicolSuggest: (q: string, lang: "zh-hant" | "en-us") =>
     request<import("./types").TaicolSuggestion[]>(
       `/taicol/suggest?${new URLSearchParams({ q, lang })}`),
@@ -344,7 +352,10 @@ export const api = {
   myAnnotations: (p: { status?: string; limit?: number; offset?: number } = {}) =>
     request<import("./types").ContributionPage & { summary: import("./types").ContributionSummary }>(
       `/annotations/mine?${pageParams(p)}`),
-  exportProvider: (datasetName: string) =>
+  exportProvider: (datasetName: string, basis: "all" | "verified" = "all") =>
     request<{ dataset_name: string; count: number; deltas: Record<string, unknown>[] }>(
-      `/export/provider?dataset_name=${encodeURIComponent(datasetName)}&format=json`),
+      `/export/provider?dataset_name=${encodeURIComponent(datasetName)}&basis=${basis}&format=json`),
 };
+
+/** The two tables a disagreement or verification can point at. */
+export type ContributionKind = "annotation" | "identification";

@@ -19,6 +19,7 @@ import { LICENSES, LICENSE_LABELS, LICENSE_URIS, SHOW_LICENSE_UI, asLicense, lic
 import type { License } from "../licenses";
 import { contributorLabel, isAnonymous } from "../contributors";
 import { TaicolCombobox } from "./TaicolCombobox";
+import { CommunityActions, DisagreementList, FieldStateBadge, useCanVerify } from "./Community";
 import type { TaicolTaxon } from "../api/types";
 
 export const TAXON_RANK_OPTIONS = [
@@ -130,7 +131,7 @@ export function IdentificationPanel({ record, autoOpen, onAutoOpened }: {
   const reset = () => { setPicked(null); setDraft(emptyDraft(user?.display_name ?? "", user?.orcid)); };
 
   const createMut = useMutation({
-    // No drafts: a determination is submitted in one go (backend api/identifications.py).
+    // No drafts: a determination is posted in one go (backend api/identifications.py).
     mutationFn: () => {
       const { y, mo, d, identified_by_id: _ignored, ...terms } = draft;
       // identifiedByID is not asked for: it is the signed-in contributor's
@@ -138,7 +139,7 @@ export function IdentificationPanel({ record, autoOpen, onAutoOpened }: {
       // someone else's determination must not carry *our* iD as theirs.
       const mine = user && (terms.identified_by ?? "").trim() === user.display_name.trim();
       return api.createIdentification(String(record.id), {
-        ...terms, date_identified: isoDate(y, mo, d), status: "submitted",
+        ...terms, date_identified: isoDate(y, mo, d), status: "posted",
         identified_by_id: mine && user.orcid ? `https://orcid.org/${user.orcid}` : null,
         ...(SHOW_LICENSE_UI ? { license } : {}),
       });
@@ -156,8 +157,22 @@ export function IdentificationPanel({ record, autoOpen, onAutoOpened }: {
     onSuccess: refresh,
   });
 
-  const isReviewer = user?.role === "reviewer" || user?.role === "admin";
+  const canVerify = useCanVerify(record);
   const idents = record.identifications ?? [];
+  const state = record.identification_state;
+  const shown = state && state.basis !== "disputed" ? idents.find((i) => i.id === state.shown_id) : undefined;
+  // Agreeing = posting the same determination under your own name, today.
+  const agree = (i: Identification) => () => api.createIdentification(String(record.id), {
+    scientific_name: i.scientific_name, taxon_rank: i.taxon_rank,
+    identification_qualifier: i.identification_qualifier,
+    scientific_name_id: i.scientific_name_id, name_according_to: i.name_according_to,
+    identified_by: user?.display_name ?? null,
+    identified_by_id: user?.orcid ? `https://orcid.org/${user.orcid}` : null,
+    date_identified: new Date().toISOString().slice(0, 10), status: "posted",
+  });
+  const iHold = (i: Identification) => idents.some((j) => j.contributor_id === user?.id && j.status === "posted"
+    && (j.scientific_name_id && j.scientific_name_id === i.scientific_name_id
+        || j.scientific_name.trim().toLowerCase() === i.scientific_name.trim().toLowerCase()));
   // nameAccordingTo: TaiCOL's when the name was picked (locked), else the
   // contributor must name a source before submitting.
   const fromTaicol = !!draft.scientific_name_id;
@@ -277,10 +292,21 @@ export function IdentificationPanel({ record, autoOpen, onAutoOpened }: {
 
         {idents.length > 0 && (
           <div style={{ borderTop: `1px solid ${t.borderSoft}`, paddingTop: 8 }}>
-            <div style={{ fontSize: 10, color: t.fgSubtle, marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.3 }}>{tr("ident.history")}</div>
-            {idents.map((i) => (
-              <IdentificationCard key={i.id} i={i} isReviewer={isReviewer} userId={user?.id}
-                onUpdate={(body) => updateMut.mutate({ id: i.id, body })} />
+            <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+              <span style={{ fontSize: 10, color: t.fgSubtle, textTransform: "uppercase", letterSpacing: 0.3 }}>{tr("ident.current")}</span>
+              <FieldStateBadge state={state} />
+              {shown && <i data-current-ident style={{ fontSize: 12, fontWeight: 600 }}>{determinationName(shown)}</i>}
+            </div>
+            <div style={{ fontSize: 10, color: t.fgSubtle, margin: "8px 0 4px", textTransform: "uppercase", letterSpacing: 0.3 }}>{tr("ident.history")}</div>
+            {/* The current one(s) first, then newest. */}
+            {[...idents].sort((a, b) => Number(b.is_current) - Number(a.is_current)).map((i) => (
+              <IdentificationCard key={i.id} i={i} userId={user?.id}
+                onUpdate={(body) => updateMut.mutate({ id: i.id, body })}
+                actions={
+                  <CommunityActions kind="identification" row={i} occurrenceId={String(record.id)}
+                    canVerify={canVerify} canDisagree={canIdentify(user)}
+                    onAgree={canIdentify(user) && !iHold(i) ? agree(i) : undefined} />
+                } />
             ))}
           </div>
         )}
@@ -290,19 +316,21 @@ export function IdentificationPanel({ record, autoOpen, onAutoOpened }: {
 }
 
 /** One determination, written the way a det. slip reads it. */
-export function IdentificationCard({ i, isReviewer, userId, onUpdate }: {
-  i: Identification; isReviewer?: boolean; userId?: number;
+export function IdentificationCard({ i, userId, onUpdate, actions }: {
+  i: Identification; userId?: number;
   onUpdate?: (body: Record<string, unknown>) => void;
+  /** The community actions for this row (record page only). */
+  actions?: React.ReactNode;
 }) {
   const { t: tr } = useTranslation();
   const det = [i.identified_by, i.date_identified].filter(Boolean).join(", ");
   return (
-    <div style={{ padding: "5px 0", borderBottom: `1px solid ${t.borderSoft}`, fontSize: 11, opacity: i.status === "rejected" ? 0.6 : 1 }}>
+    <div data-ident-card={i.id} style={{ padding: "5px 0", borderBottom: `1px solid ${t.borderSoft}`, fontSize: 11, opacity: i.status === "withdrawn" ? 0.55 : 1 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
-        <i style={{ fontWeight: 600, fontSize: 12 }}>{determinationName(i)}</i>
+        <i style={{ fontWeight: 600, fontSize: 12, textDecoration: i.status === "withdrawn" ? "line-through" : undefined }}>{determinationName(i)}</i>
         {i.taxon_rank && <span style={{ fontFamily: t.mono, fontSize: 10, color: t.fgMuted }}>{i.taxon_rank}</span>}
         <span style={{ flex: 1 }} />
-        <StatusPill status={i.status} />
+        <StatusPill row={i} />
       </div>
       {det && (
         <div style={{ color: t.fgMuted, marginTop: 1 }}>
@@ -321,6 +349,7 @@ export function IdentificationCard({ i, isReviewer, userId, onUpdate }: {
         <div style={{ color: t.fgSubtle, fontSize: 10 }}>{tr("ident.references")}: {i.identification_references}</div>
       )}
       {i.identification_remarks && <div style={{ color: t.fgMuted, fontSize: 10 }}>{i.identification_remarks}</div>}
+      <DisagreementList items={i.disagreements} userId={userId} />
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
         <span style={{ fontSize: 10, color: t.fgSubtle }}>— </span>
         <Link to={`/contributors/${i.contributor_id}`}
@@ -340,20 +369,10 @@ export function IdentificationCard({ i, isReviewer, userId, onUpdate }: {
         )}
         {onUpdate && userId === i.contributor_id && i.status === "draft" && (
           <span style={{ marginLeft: "auto" }}>
-            <Button small primary onClick={() => onUpdate({ status: "submitted" })}>{tr("ident.submit")}</Button>
+            <Button small primary onClick={() => onUpdate({ status: "posted" })}>{tr("ident.submit")}</Button>
           </span>
         )}
-        {onUpdate && isReviewer && i.status === "submitted" && (
-          <span style={{ display: "flex", gap: 4, marginLeft: "auto" }}>
-            <Button small onClick={() => onUpdate({ status: "accepted" })}>{tr("annotate.accept")}</Button>
-            <Button small danger onClick={() => onUpdate({ status: "rejected" })}>{tr("annotate.reject")}</Button>
-          </span>
-        )}
-        {onUpdate && isReviewer && i.status === "accepted" && (
-          <span style={{ marginLeft: "auto" }}>
-            <Button small onClick={() => onUpdate({ status: "merged" })}>{tr("annotate.merge")}</Button>
-          </span>
-        )}
+        {actions}
       </div>
     </div>
   );
