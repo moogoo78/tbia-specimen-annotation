@@ -262,7 +262,7 @@ There are **no passwords to lock down** — auth is ORCID-only and the backend
 never handles a password. Two things to check instead:
 
 **a. Dev sign-in must be off.** The `annotations.sqlite` you copied up carries
-the three seeded demo rows (`curator/reviewer/admin@tbia.test`). They have no
+the three seeded demo rows (`contributor/curator/admin@tbia.test`). They have no
 password and no ORCID iD, so they are unreachable — *unless* the password-less
 "sign in as <demo user>" flow is live, which would hand anyone that `admin` row.
 It takes **both** `NDB_DEV_LOGIN=true` and `NDB_DEV_MODE=true`, so one stray
@@ -294,9 +294,19 @@ with SessionLocal() as db:
 PY
 ```
 
-Roles are `contributor | reviewer | admin`. A role change takes effect without
+Roles are `contributor | curator | admin`; once there is an admin, change roles (and a
+curator's institution) on `/admin/users` instead. A role change takes effect without
 re-issuing tokens: every request resolves the user from SQLite (the `role` claim
 in the JWT is not what's enforced), so the user only needs to reload the page.
+
+**Upgrading a store that predates the community model** (no review queue: posts stand,
+contributors agree or disagree, curators verify). The first start rewrites
+`annotations.sqlite` in place, once — `submitted` → `posted`, `accepted`/`merged` →
+`posted` + verified, `rejected` → `posted` + a disagreement, role `reviewer` → `curator` —
+and logs a line starting `[db] review queue → community model`. It is one-way, so take a
+snapshot first (`make dump-annotations`, or `VACUUM INTO` on the box). Former reviewers
+come out as curators **with no institution** and can verify nothing until an admin sets
+one on `/admin/users`.
 
 ## 7. Serving public traffic
 

@@ -45,21 +45,80 @@ Note:
 - annotation開頭為 tbia 欄位沒有的
 - 座標的度分秒, 10進位 可以自動轉換
 
-## Status lifecycle
+## Status lifecycle: posting, not review
 
-`STATUSES` (`backend/app/models.py:20`), one-way — there is no path back to `draft`:
+Nobody reviews a post. iNaturalist's model: a contribution stands the moment it is
+made, other people agree or disagree with it, and a record shows the value the
+community stands behind — or the one the holding institution's curator verified.
+
+`STATUSES` (`backend/app/models.py`), one-way — there is no path back to `draft`:
 
 ```
-draft ──> submitted ──> accepted ──> merged
-                   └──> rejected
+draft ──> posted ──> withdrawn
 ```
 
-- `draft | submitted` = `CONTRIB_STATUSES`; a new annotation must be created in one
-  of these two (`POST /occurrences/{id}/annotations` rejects anything else).
-- `accepted | rejected | merged` = `REVIEW_STATUSES`; setting any of them stamps
-  `reviewed_by` / `reviewed_at` and requires the reviewer role.
-- `merged` means the value was handed back to the data provider. Export
-  (`/api/export/*`) defaults to `statuses=accepted,merged`.
+- `draft` is private working state (annotations only; identifications have none) and
+  editable by its author. `POST …/annotations` takes `draft` or `posted` (the default).
+- `posted` is public and **immutable**: others agree or disagree with *that* value, so it
+  cannot change under them. To change your mind, withdraw it and post again. No one edits
+  anyone else's value — not a curator, not an admin.
+- `withdrawn` is its author's alone to set (`PATCH {"status": "withdrawn"}`). The row stays
+  in the history, struck through, and counts for nothing.
+- `reviewed_by` / `reviewed_at` survive as history of the retired review queue and are
+  written by nothing.
+
+### The community value (`backend/app/consensus.py`)
+
+One rule, applied per (record, field) for annotations and per record for identifications:
+
+1. Each contributor counts once — their **latest posted** row on the field.
+2. Rows are grouped by value: whitespace-collapsed and case-folded; for an identification,
+   the TaiCOL `scientific_name_id` when there is one, else the name. **Agreeing is posting
+   the same value** (the record page's *Agree* does exactly that), so a vote is a person.
+3. A value scores its supporters minus the people who disagree with it.
+4. A **verified** row wins outright. Otherwise the highest score above zero wins, ties to
+   the newest. Nothing above zero is **disputed**: the record keeps showing the provider's
+   own value and says so.
+
+The result is stored, not recomputed per read: `is_current` is true on every row carrying
+the shown value (every supporter's), and `consensus.recompute()` runs after anything that
+can move it — a post, a withdrawal, a disagreement, a verification. The overlay, the
+exports, the ranking and the institution report all read that one column. The record
+detail also ships `field_states[field]` (`basis` verified | consensus | disputed,
+`shown_id`, `votes`, `disagree`) and `identification_state`, from the same `decide()`.
+
+### Disagreement
+
+`disagreements(kind, target_id, user_id, comment)`, one per person per row, retractable:
+`POST|DELETE /api/annotations/{id}/disagree` and `/api/identifications/{id}/disagree`.
+Not on your own post (withdraw it instead), only on a posted one, and on an
+identification only with the identifier flag — saying a determination is wrong takes the
+same standing as making one. A disagreement changes no row; it counts against that value,
+and the UI's next step is posting the value you believe.
+
+### Verification and curators
+
+A **curator** is an institution account: an admin links it to one registry code
+(`users.institution_code`), and it may verify — and export — only that institution's
+records (`backend/app/curation.py`: the code resolves to `tbia_dataset_id`s through
+`occurrences.load_registry()`, the record's own `tbia_dataset_id` comes from DuckDB). An
+admin may verify anywhere. `POST|DELETE …/{id}/verify`; at most one verified row per
+field, so verifying one un-verifies the others. Withdrawing a verified row clears it.
+
+### Exports
+
+`/api/export/provider` and `/api/export/identifications` ship each field's **shown value
+once per record** with `basis` = `verified | consensus`; `?basis=verified` takes only
+curator-verified values. There is no `merged` status: whether a provider applied a value
+is outside the platform, and an export is a snapshot of what the community holds today.
+
+### Moving a store off the review queue
+
+`consensus.migrate_review_queue()` runs at startup, once (a second run finds no old status
+and does nothing): `submitted` → `posted`; `accepted` / `merged` → `posted` + verified by
+their reviewer; `rejected` → `posted` + a disagreement by the reviewer (or `withdrawn` when
+the reviewer was its own author); role `reviewer` → `curator`, with no institution until an
+admin sets one. Then `is_current` everywhere. **Back up `annotations.sqlite` first.**
 
 ## AI provenance
 
@@ -86,9 +145,10 @@ Three columns on `annotations` then record what the AI had to do with the value:
 - **Proposals nobody submits are kept too**, in `result_json`. An untouched transcription
   is still evidence of what the model reads off a label, and is the denominator a
   correction rate is measured against.
-- Rows written before this (`source="ai"`, `status="submitted"`, no `ai_value`) are AI
-  output that was contributed in the requester's name by the pipeline itself. They are
-  left as they are — real history, still reviewable — and nothing creates more.
+- Rows written before this (`source="ai"`, no `ai_value`; posted by the review-queue
+  migration) are AI output that was contributed in the requester's name by the pipeline
+  itself. They are left as they are — real history, open to agreement and disagreement
+  like any post — and nothing creates more.
 
 ## Licensing
 
@@ -128,9 +188,8 @@ contribution that could never be delivered.
   conservatively rather than as an open grant. An AI transcription raises no licence
   question of its own — it contributes nothing (see *AI provenance*); the terms are
   chosen by the person who submits a value, exactly as for a typed one.
-- **Only the contributor may relicense — but at any time, in any status.** A
-  reviewer may edit a *value* in any status (that is the job) and may not restate
-  someone else's terms; not even an admin inherits that. There is deliberately no
+- **Only the contributor may relicense — but at any time, in any status.** Nobody
+  may restate someone else's terms; not even an admin inherits that. There is deliberately no
   status past which the licence freezes: what cannot be revoked is the copy a
   provider already took, not the record. Enforced in `PATCH /annotations/{id}`,
   offered in the UI on the contributor's own rows in *Annotation history*.
@@ -201,10 +260,11 @@ AI path into it.
 | `identification_references` | `identificationReferences` | `\|`-separated |
 | `identification_remarks` | `identificationRemarks` | |
 | `scientific_name_id` | `scientificNameID` | TaiCOL name URI `https://taicol.tw/name/{name_id}`; only when picked |
-| `name_according_to` | `nameAccordingTo` | picked from TaiCOL: `TaiCOL (Catalogue of Life in Taiwan), https://taicol.tw/taxon/{taxon_id}, version {release}`, filled and locked; typed by hand: the contributor's source (a flora, monograph, checklist), **required to submit** |
+| `name_according_to` | `nameAccordingTo` | picked from TaiCOL: `TaiCOL (Catalogue of Life in Taiwan), https://taicol.tw/taxon/{taxon_id}, version {release}`, filled and locked; typed by hand: the contributor's source (a flora, monograph, checklist), **required to post** |
 
 `isAcceptedIdentification` and `identificationVerificationStatus` are deliberately not
-stored; a reviewer's verdict is the row's `status`.
+stored: which determination is current is the community's (`is_current`), and a curator's
+verification is `verified_by` / `verified_at`.
 
 **The name field is a TaiCOL combobox** (`components/TaicolCombobox.tsx` → `app/taicol.py`:
 `GET /api/taicol/suggest?q=`, `/taxon/{taxon_id}`, `/tree?parent=`, `/release`, all in
@@ -216,7 +276,7 @@ Picking a suggestion fills the name and rank and attaches `scientific_name_id` +
 `name_according_to`; editing the name afterwards drops them, in the form and on
 `PATCH` (a new name without a new id clears both). The server accepts only a TaiCOL
 name URI as `scientific_name_id`. **A name without an id must say whose concept it
-follows**: `name_according_to` is required on create, and on `PATCH … status=submitted`
+follows**: `name_according_to` is required on create, and on `PATCH … status=posted`
 of a legacy draft. Unlinking a picked name clears TaiCOL's
 citation; a citation the contributor typed is never overwritten except by a pick.
 
@@ -236,12 +296,15 @@ citation; a citation the contributor typed is never overwritten except by a pick
 - Suggestion labels arrive as HTML (`<i>…</i>`) and are parsed server-side into
   italic/roman runs plus common names; nothing from TaiCOL is rendered as markup.
 
-- **No drafts.** An identification is created `submitted` — `POST` with any other status
+- **No drafts.** An identification is created `posted` — `POST` with any other status
   is a 400, and the form has no *Save draft*. A determination is a short, complete
   statement made in one sitting; unlike a label transcription there is nothing to come
   back to. Rows saved as drafts before this rule keep the old behaviour: private, listed
-  only on `/me`, and submittable from there (`PATCH status=submitted`).
-- **Same workflow, one definition.** Status lifecycle, who may edit, relicense and review
+  only on `/me`, and postable from there (`PATCH status=posted`).
+- **The community decides the current one**, exactly as for a field (*The community
+  value*, above): agree by posting the same name, disagree with one you think wrong, and
+  the institution's curator may verify one. The panel shows it on top.
+- **Same workflow, one definition.** Status lifecycle, who may edit, relicense and withdraw
   are `backend/app/workflow.py`, called by both `PATCH /annotations/{id}` and
   `PATCH /identifications/{id}` — so the two kinds of contribution cannot drift apart.
   Licence resolves from `user.default_license` when absent, exactly as for an annotation.
@@ -250,46 +313,48 @@ citation; a citation the contributor typed is never overwritten except by a pick
   users' `GET /api/identifications`. Names go through `public_name`.
 - **Routes.** `POST /api/occurrences/{id}/identifications`, `PATCH /api/identifications/{id}`,
   `GET /api/identifications?mine=&occurrence_id=&status=` (authenticated, uncached).
-- **Export.** `GET /api/export/identifications?dataset_name=&statuses=accepted,merged&format=json|csv`
-  (reviewer), one row per determination under DwC's own term names plus `tbia_id`,
+- **Export.** `GET /api/export/identifications?dataset_name=&basis=all|verified&format=json|csv`
+  (that institution's curator, or an admin), the current determination once per record
+  under DwC's own term names plus `basis`, `tbia_id`,
   `occurrenceID`, `catalogNumber`, `contributor` (the ORCID name, as in the provider
   export), `license`, `license_uri`.
 - Not yet counted in the ranking, contributor pages or the institution report.
 
 ## Roles and permissions
 
-`ROLES = ("contributor", "reviewer", "admin")` (`backend/app/models.py:21`). Assigned
-at first ORCID sign-in: an iD listed in `ORCID_ADMIN_IDS` gets `admin`, everyone else
-`contributor` (`backend/app/api/auth.py:89`). The role is read from SQLite on every
-request, so a change takes effect immediately.
+`ROLES = ("contributor", "curator", "admin")` (`backend/app/models.py`). Assigned at first
+ORCID sign-in: an iD listed in `ORCID_ADMIN_IDS` gets `admin`, everyone else
+`contributor` (`backend/app/api/auth.py`). An admin changes a role on `/admin/users`. The
+role is read from SQLite on every request, so a change takes effect immediately.
 
-| Action | contributor | reviewer | admin |
+| Action | contributor | curator | admin |
 | --- | --- | --- | --- |
 | Browse / search / view records | ✅ | ✅ | ✅ |
 | AI transcription (request, paste, extract) | ✅ | ✅ | ✅ |
-| Create annotation (`draft` / `submitted`) | ✅ | ✅ | ✅ |
-| Edit **own** annotation while `draft` / `submitted` | ✅ | ✅ | ✅ |
-| Edit **anyone's** annotation, in any status | ❌ | ✅ | ✅ |
-| Set the licence on **own** annotation, in any status | ✅ | ✅ | ✅ |
+| Post an annotation (or save a draft) | ✅ | ✅ | ✅ |
+| Edit **own** draft | ✅ | ✅ | ✅ |
+| Edit a **posted** value (anyone's, own included) | ❌ | ❌ | ❌ |
+| Withdraw **own** post | ✅ | ✅ | ✅ |
+| Agree / disagree with someone else's post | ✅ | ✅ | ✅ |
+| Set the licence on **own** contribution, in any status | ✅ | ✅ | ✅ |
 | Set the licence on **anyone else's** | ❌ | ❌ | ❌ |
-| Set `accepted` / `rejected` / `merged` | ❌ | ✅ | ✅ |
-| Export accepted deltas | ❌ | ✅ | ✅ |
-| Add an **identification** | identifier flag | identifier flag | ✅ |
-| Grant / withdraw the identifier flag | ❌ | ❌ | ✅ |
+| Verify a value | ❌ | own institution | ✅ |
+| Export (provider, identifications, institution CSV) | ❌ | own institution | ✅ |
+| Post / disagree with an **identification** | identifier flag | identifier flag | ✅ |
+| Set role, institution, identifier flag | ❌ | ❌ | ✅ |
 
 ### The identifier flag
 
 `users.is_identifier` is a **flag beside the role, not a fourth role**: a contributor or a
-reviewer may hold it, and an admin may always identify without it
-(`workflow.can_identify`). It gates exactly one act — `POST /api/occurrences/{id}/identifications`,
+curator may hold it, and an admin may always identify without it
+(`workflow.can_identify`). It gates posting a determination and disagreeing with one —
 403 `Identifier status required` otherwise — because transcribing what a label says needs
-no standing, while saying what the specimen *is* does. Reviewing identifications stays with
-the reviewer role, so a reviewer without the flag accepts or rejects them but cannot add one.
+no standing, while saying what the specimen *is* does. Verifying identifications is the
+curator's, so a curator without the flag verifies them but cannot add one.
 
 - **Only an admin sets it**, on **`/admin/users`** (`frontend/src/pages/AdminUsers.tsx`,
   linked from the admin section of `/me` and the account menu). `PATCH /api/auth/me` does
-  not accept it. Nothing else about a user is editable there — `role` is shown, and still
-  has no editing surface.
+  not accept it.
 
 ### `/admin/users`
 
@@ -297,42 +362,35 @@ Admin-only (`require_role("admin")`, `backend/app/api/users.py`):
 
 | endpoint | |
 | --- | --- |
-| `GET /api/admin/users?q=&role=&identifiers=&sort=&limit=&offset=` | `q` matches ORCID name, public name, iD or email. `sort` ∈ `name`, `created`, `last_login`, `annotations`, `identifications`; a leading `-` reverses it (counts and dates start most-first). Each row carries `n_annotations` / `n_identifications` (non-draft) and their `_accepted` (accepted + merged) counts. |
+| `GET /api/admin/users?q=&role=&identifiers=&sort=&limit=&offset=` | `q` matches ORCID name, public name, iD or email. `sort` ∈ `name`, `created`, `last_login`, `annotations`, `identifications`; a leading `-` reverses it (counts and dates start most-first). Each row carries `n_annotations` / `n_identifications` (posted) and their `_current` counts (posts carrying the shown value). |
 | `GET /api/admin/users/{id}` | the same row, per-status counts for annotations and identifications **including drafts**, and the 20 latest non-draft identifications |
-| `PATCH /api/admin/users/{id}` | `{"is_identifier": bool}` — the only write |
+| `PATCH /api/admin/users/{id}` | any of `{"role", "institution_code", "is_identifier"}`. `institution_code` must resolve in the registry (`""` clears it). An admin cannot change their own role. |
 
 - **Drafts are counted, never listed — even for an admin.** *Drafts are private* means
   their author's alone, and an exception for admins would make that promise conditional.
+- **A curator needs an institution.** Without one it verifies and exports nothing; the
+  page flags it. Demoting a curator leaves their verifications standing — they were true
+  statements when made.
 - **`users.last_login_at`** is stamped on every ORCID callback and dev login. It is null
   for anyone who has not signed in since the column was added, and only admins see it.
 - The page selects a user as `?u=<id>`, so a user's detail can be linked to. The public
   contributions are a link away at `/contributors/<id>`.
-- **Off by default**, including for every user who existed before the flag (the
-  `ADD COLUMN` backfills `0`). The demo curator holds it and the demo reviewer does not.
-- **Withdrawing it stops new identifications only.** Existing rows keep their status, and
-  their owner may still edit a pending one under the ordinary rules.
+- **The identifier flag is off by default**, including for every user who existed before
+  it (the `ADD COLUMN` backfills `0`). The demo contributor holds it and the demo curator
+  does not.
+- **Withdrawing the flag stops new identifications only.** What the person already
+  identified stays theirs.
 - The record page shows a non-identifier a note in place of the form and drops its
   *+ Add identification* button (`canIdentify` in `IdentificationPanel.tsx`) — UI only;
   the API is the authority.
 
-Enforced in exactly two places — `require_role("reviewer")` on export
-(`backend/app/api/export.py`) and the `is_reviewer` / `is_owner` branches of
-`PATCH /annotations/{id}` (`backend/app/api/annotations.py`), which is also
-where the licence rule above lives, as the one edit a reviewer does *not*
-inherit — plus the identifier flag on creating an identification, below.
-Every other endpoint takes any authenticated user.
-
 Note:
-- **`admin` grants one thing beyond `reviewer`: the AI transcription route.**
-  `require_role` lets an admin through every gate (`backend/app/auth.py:65`), and
+- **`admin` grants one thing beyond any curator: the AI transcription route.**
+  `require_role` lets an admin through every gate (`backend/app/auth.py`), and
   `PUT /api/transcribe/config` is the one endpoint only they reach — it sets
   `policy.transcribe_route` for the whole system, and under `now` a contributor's
   click spends a vision call inside their own request, so it is a spending
-  decision rather than a review one. `POST /occurrences/{id}/transcribe-now`
-  follows from it: an admin always, everyone else exactly while that route is
-  `now`. Beyond the identifier flag there is no user management and no delete.
-- The frontend mirrors the single boundary with
-  `isReviewer = role === "reviewer" || role === "admin"` — export button
-  (`frontend/src/pages/Dashboard.tsx:35`) and the accept / reject / mark-merged
-  controls (`frontend/src/pages/RecordDetail.tsx:395`). It is UI convenience only;
-  the API is the authority.
+  decision. `POST /occurrences/{id}/transcribe-now` follows from it: an admin
+  always, everyone else exactly while that route is `now`.
+- The frontend's Verify button (`useCanVerify` in `components/Community.tsx`) and the
+  report's curator controls are UI convenience only; the API is the authority.

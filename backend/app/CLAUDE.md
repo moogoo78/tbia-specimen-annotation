@@ -66,7 +66,7 @@ cross-cutting rules (licensing, contributor naming, serving public traffic, gotc
   `build_annotations` any more; `import_results.py` lands its files the same way). The
   record detail serves it back as `transcribe.fields`, and the record page **auto-fills
   the annotation form** with it: only fields still empty, only once per proposal, and
-  never one this contributor already submitted from the same AI value — so it can never
+  never one this contributor already posted from the same AI value — so it can never
   overwrite typing or re-offer work already done. The panel keeps listing the proposal
   beside the form, because a field the auto-fill skipped still has to be reachable by
   hand. The copy-paste route (option 2) already worked this way and is unchanged; it now
@@ -81,8 +81,8 @@ cross-cutting rules (licensing, contributor naming, serving public traffic, gotc
     label, and the old flow lost it in the edit.
   - Unused proposals are kept too — an untouched transcription is still evidence of what
     the model reads, and is what a correction rate is measured against.
-  - Rows written by the old flow (`source="ai"`, `status="submitted"`, no `ai_value`) are
-    left exactly as they are: real history, still reviewable. Nothing new creates them.
+  - Rows written by the old flow (`source="ai"`, no `ai_value`) are left exactly as they
+    are: real history, posted like any other. Nothing new creates them.
 - **Which route a click takes is one system-wide setting, not a per-caller choice.**
   `app/policy.py` holds it in `app_settings` (annotation store, so it is durable and
   backed up): `queue` (the default) or `now`. An **admin** moves it from `/me`'s
@@ -230,8 +230,8 @@ drafts come back through `/api/annotations?mine=true`.
 
 Three shared pieces stop the surfaces from drifting:
 
-- `contributions_store.count_columns()` — one definition of `n_submitted /
-  n_accepted / n_records`, selected by both the board (`api/volunteers`) and a
+- `contributions_store.count_columns()` — one definition of `n_posted /
+  n_current / n_records`, selected by both the board (`api/volunteers`) and a
   contributor's profile, so a board row and the page it opens cannot print
   different numbers.
 - `contributions_store.status_counts()` — per-status totals **in SQL**, over
@@ -283,13 +283,17 @@ one the trip is claimed to have produced.
 
 ## Institution annotation report (`/institutions/:code/report`)
 
-What a data provider reads to check what has been done to its records, and where a
-reviewer works through them. `api/reports.py` serves three public reads: the index
-behind the link on `/institutions`, an institution's summary (per status, field ×
-status, per dataset, contributors), and its annotated records, one row per record.
+What a data provider reads to check what has been done to its records, and where its
+curator verifies them. `api/reports.py` serves three public reads: the index
+behind the link on `/institutions`, an institution's summary (per state, field ×
+state, per dataset, contributors), and its annotated records, one row per record.
+Rows are counted by **state**, derived from the community model (`app/consensus.py`):
+`consensus` (the community value, unverified — the curator's queue, sorted first),
+`verified`, `other` (posted but not the shown value), `withdrawn`.
 The page's right-hand pane is **not** a report endpoint. It reads
 `GET /api/occurrences/{id}`, so the image and the history are exactly what the
-record page shows. Review is the existing `PATCH /api/annotations/{id}`.
+record page shows. Verifying is `POST /api/annotations/{id}/verify`; the institution
+CSV is that institution's curator's (or an admin's), via `curation.require_institution`.
 
 - **An institution is a registry code, and annotations do not know it.** They carry
   `occurrence_id` + `dataset_name`; the code → `tbia_dataset_id`s mapping is
@@ -300,6 +304,6 @@ record page shows. Review is the existing `PATCH /api/annotations/{id}`.
   which `test_reports.py` holds them to.
 - **Public, so it publishes nothing a record page would not.** Drafts are excluded
   server-side and names go through `public_name`. It is in `cache.LIVE_ROUTES`.
-- `make test-web` covers it (`frontend/tests/institution-report.mjs`). Its reviewer
-  step accepts a real annotation, so it only runs with `REPORT_REVIEW=1`. Point that
+- `make test-web` covers it (`frontend/tests/institution-report.mjs`). Its curator
+  step verifies a real annotation, so it only runs with `REPORT_REVIEW=1`. Point that
   at a throwaway `NDB_SQLITE_PATH`, never the store you back up.

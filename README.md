@@ -5,8 +5,9 @@ A collaborative annotation platform for natural-history collection data from the
 records across 945 datasets, lets contributors **find specimens with metadata gaps**
 (missing taxonomic identification, coordinates, or collection date) by completeness and
 holding institution, **fill those gaps** manually or with AI-assisted label transcription,
-and exports the **aggregated, reviewed annotations back to the original data providers** —
-a trackable feedback loop. (TDWG 2026 abstract: *Closing Gaps in Specimen Metadata*.)
+and exports the **community's values back to the original data providers** — a trackable
+feedback loop. Nobody reviews a post: contributors agree or disagree, iNaturalist-style, and
+each holding institution's curator may verify a value before it goes back. (TDWG 2026 abstract: *Closing Gaps in Specimen Metadata*.)
 
 See [`docs/build-summary.md`](docs/build-summary.md) for the story of how the platform was
 built — the concept, the design decisions, and the development history. For an end-user
@@ -22,7 +23,7 @@ walkthrough there is a slide deck in both languages:
 | Annotations + users (shared writes) | **SQLite** via SQLAlchemy — `annotations.sqlite` |
 | Seeded reference data (collectors, chronology) | A **second SQLite** file, `reference.sqlite`: every row is rebuilt by a seeder, so it is disposable, backups are one small file, and a re-seed cannot reach user work |
 | Federated joins (dashboard / provider export) | DuckDB `ATTACH`es both SQLite files (`sqlite_scanner`, read-only) → one SQL query |
-| API | **FastAPI** (DuckDB queries run in a threadpool; JWT auth with contributor/reviewer/admin roles) |
+| API | **FastAPI** (DuckDB queries run in a threadpool; JWT auth with contributor/curator/admin roles) |
 | Frontend | **React + Vite + TypeScript**, bilingual zh-TW / English (i18next) |
 | AI label transcription | Two-stage Claude vision pipeline (`backend/app/pipeline.py`): Sonnet OCRs the label, Opus turns that text into schema fields. Run as a batched queue by the platform, or by the contributor in their own AI chat via a copy-paste prompt |
 
@@ -212,10 +213,12 @@ If a column the app depends on was renamed or dropped, update `backend/app/searc
   the specimen images. Sign in, then propose values in the tabbed form (collection, event,
   taxonomy, locality, annotation-only). **Read the label with AI** offers two routes: add
   the record to the platform's batch queue, or copy the prompt into your own AI chat and
-  paste the JSON reply back. Either way the values land as reviewable drafts — you verify,
-  edit, and submit, and each field records whether it stayed AI, was AI·edited, or manual.
-- **Dashboard** — annotation counts by status, your/all contributions, per-institution
-  completeness bars, and (reviewers) **export accepted deltas** to return to a provider.
+  paste the JSON reply back. Either way the values land in the form for you to check — you
+  verify, edit, and post, and each field records whether it stayed AI, was AI·edited, or manual.
+- **Community values** — every post counts at once; others agree (post the same value) or
+  disagree and post their own, and the record shows the value with the most support. A
+  curator verifies values on their own institution's records, from its report page, and
+  **exports** them to return to the provider.
 
 ## Layout
 

@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
  * The per-institution annotation report: the route in from /institutions, the
- * summary's numbers against the list beneath it, a status tile filtering that
- * list, and the review pane — the specimen image beside each old → new value.
+ * summary's numbers against the list beneath it, a state tile filtering that
+ * list, and the curator's pane — the specimen image beside each old → new value.
  *
  * Relational, like the other files here: a tile's count must equal what the
  * list holds after clicking it, and a record's diff rows must equal its own
  * published (non-draft) history, so a re-seed cannot invalidate it. Skips
  * cleanly when no institution has an annotation yet.
  *
- * The reviewer step **changes data** (it accepts one submitted annotation), so
+ * The curator step **changes data** (it verifies one community value), so
  * it runs only with REPORT_REVIEW=1 — point it at a throwaway annotations
  * store, never the one you back up.
  *
@@ -33,7 +33,8 @@ class ReportPage extends Page {
   }
   diffs() {
     return this.eval(`[...document.querySelectorAll("[data-diff]")].map((d) => ({
-      id: Number(d.getAttribute("data-diff")), status: d.getAttribute("data-status") }))`);
+      id: Number(d.getAttribute("data-diff")), status: d.getAttribute("data-status"),
+      current: d.getAttribute("data-current") === "1" }))`);
   }
   clickTile(label) {
     return this.eval(`document.querySelector('[data-tile=${JSON.stringify(label)}]').click()`);
@@ -84,27 +85,28 @@ async function main() {
       check("the report opened", (await page.url()).startsWith(`/institutions/${key}/report`), await page.url());
       const tiles = await page.tiles();
       const all = Object.values(tiles)[0];
-      check("the All tile is the summary's total", all === summary.by_status.total,
-        `${all} vs ${summary.by_status.total}`);
+      check("the All tile is the summary's total", all === summary.by_state.total,
+        `${all} vs ${summary.by_state.total}`);
       const recs = await page.records();
       check("the list holds every annotated record",
         recs.length === Math.min(50, summary.n_records), `${recs.length} vs ${summary.n_records}`);
       check("the first record is selected on arrival", (await page.param("r")) === recs[0]?.id);
     });
 
-    await test("a status tile filters the list to that status", async () => {
-      const label = Object.keys(await page.tiles()).find((l) => /已送出|Submitted/.test(l));
-      if (!summary.by_status.submitted || !label) { check("nothing submitted — skipped", true); return; }
+    await test("a state tile filters the list to that state", async () => {
+      // The tile labelled exactly "Community value" (not the "Records to verify" count).
+      const label = Object.keys(await page.tiles()).find((l) => /^(社群共識|Community value)$/.test(l));
+      if (!summary.by_state.consensus || !label) { check("no community values — skipped", true); return; }
       await page.clickTile(label);
       await sleep(1200);
-      check("the filter is in the URL", (await page.param("status")) === "submitted");
+      check("the filter is in the URL", (await page.param("state")) === "consensus");
       const recs = await page.records();
-      const withSubmitted = summary.n_records_pending;
-      check("only records with a submitted row are listed",
-        recs.length === Math.min(50, withSubmitted), `${recs.length} vs ${withSubmitted}`);
+      const unverified = summary.n_records_unverified;
+      check("only records with an unverified community value are listed",
+        recs.length === Math.min(50, unverified), `${recs.length} vs ${unverified}`);
       await page.clickTile(label); // toggles back off
       await sleep(1200);
-      check("clicking it again clears it", (await page.param("status")) === null);
+      check("clicking it again clears it", (await page.param("state")) === null);
     });
 
     await test("the pane shows the specimen beside its published values", async () => {
@@ -135,24 +137,23 @@ async function main() {
       check("k goes back", (await page.param("r")) === before);
     });
 
-    await test("a reviewer can accept a row in place", async () => {
+    await test("the curator can verify a community value in place", async () => {
       if (process.env.REPORT_REVIEW !== "1") {
         check("changes data — set REPORT_REVIEW=1 against a throwaway store to run", true);
         return;
       }
-      if (!(await page.devLogin("reviewer@tbia.test"))) { check("dev login is off — skipped", true); return; }
-      await page.goto(`${href}?status=submitted`);
+      // The admin: it may verify on any institution, where the demo curator only on HAST.
+      if (!(await page.devLogin("admin@tbia.test"))) { check("dev login is off — skipped", true); return; }
+      await page.goto(`${href}?state=consensus`);
       await sleep(2000);
-      const target = (await page.diffs()).find((d) => d.status === "submitted");
-      if (!target) { check("nothing submitted — skipped", true); return; }
-      const before = (await page.api(`/api/reports/institutions/${encodeURIComponent(key)}`)).by_status.accepted;
+      const target = (await page.diffs()).find((d) => d.status === "posted" && d.current);
+      if (!target) { check("no community value — skipped", true); return; }
+      const before = (await page.api(`/api/reports/institutions/${encodeURIComponent(key)}`)).by_state.verified;
       await page.eval(`[...document.querySelector('[data-diff="${target.id}"]').querySelectorAll("button")]
-        .find((b) => /採納|Accept/.test(b.innerText)).click()`);
+        .find((b) => /^(驗證|Verify)$/.test(b.innerText.trim())).click()`);
       await sleep(2000);
-      const row = (await page.diffs()).find((d) => d.id === target.id);
-      check("the row now reads accepted", row?.status === "accepted", JSON.stringify(row));
-      const tile = Object.entries(await page.tiles()).find(([l]) => /已採納|Accepted/.test(l))?.[1];
-      check("the summary moved with it", tile === before + 1, `${before} → ${tile}`);
+      const after = (await page.api(`/api/reports/institutions/${encodeURIComponent(key)}`)).by_state.verified;
+      check("the summary moved with it", after === before + 1, `${before} → ${after}`);
     });
 
     await test("the record page still renders its gallery", async () => {

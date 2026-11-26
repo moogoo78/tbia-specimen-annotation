@@ -99,18 +99,22 @@ the home page. `useSeo` sets the real one client-side.
 ## Annotations on the record itself
 
 `GET /api/occurrences/{id}` already ships a record's annotation history, and
-`RecordDetail.tsx` renders the latest one **as the field's value**, with the
-provider's own value struck through beneath it and the status beside it
-(`enrichments()` / `Enriched` / `Field`'s `ann` prop). The occurrence store stays
-read-only — this is a read-time overlay, nothing is written back — and the red
-"gap" rule on a field turns green once something answers it.
+`RecordDetail.tsx` renders each field's **shown value** as the field's value, with
+the provider's own value struck through beneath it and a badge saying how it was
+reached (`enrichments()` / `Enriched` / `Field`'s `ann` prop, `FieldStateBadge`).
+The occurrence store stays read-only — this is a read-time overlay, nothing is
+written back — and the red "gap" rule on a field turns green once something answers it.
 
-- **Latest per field wins.** The detail payload arrives `created desc`, so the
-  first row for a field is the newest.
-- **`draft` and `rejected` never overlay** (`OVERLAY_SKIP`): one is private
-  working state on a page that is unauthenticated and edge-cached, the other is
-  a reviewer having said no. Showing either as the specimen's value would
-  publish something nobody stands behind.
+- **The server picks the row, never the page.** `field_states[field].shown_id` is
+  the verified value, else the community's (`backend/app/consensus.py`); every row
+  carries `is_current`. A client-side tally would be a second copy of the rule.
+- **A disputed field overlays nothing** — no value has more support than objection,
+  so the provider's own value stands, with the badge saying so. Drafts never reach
+  this payload at all.
+- **History rows carry the community actions** (`components/Community.tsx`):
+  Agree posts the same value under your name, Disagree records an objection and
+  prompts for your own value, Withdraw is the author's, Verify is a curator's on
+  their own institution's records (`useCanVerify`, a hint; the API decides).
 - A coordinate is two annotations and a field is one value, so
   `coordinateAnnotation()` folds the lat/lon pair into one synthetic row.
 - The identification gap gets the header: a record annotated with a

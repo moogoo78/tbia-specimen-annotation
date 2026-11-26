@@ -8,7 +8,10 @@ Guidance for working in this repo. Pairs with `README.md` (user-facing setup).
 annotation platform for TBIA natural-history specimen data (TDWG 2026 abstract: *Closing
 Gaps in Specimen Metadata*). Users find records with metadata **gaps**
 (missing identification / coordinates / date), fill them manually or with AI-assisted label
-transcription, and reviewed enrichments are exported back to data providers.
+transcription, and the community's values — verified by the holding institution's curator
+where it has looked — are exported back to data providers. Nobody reviews a post:
+contributors agree or disagree, iNaturalist-style (`app/consensus.py`, *Status lifecycle* in
+`docs/annotation-schema.md`).
 
 ## Architecture (important)
 
@@ -25,7 +28,7 @@ Occurrence data is **read-only**; enrichment lives only as annotations. Hence tw
     and it stays small (tens of KB until annotations accumulate). `identifications` is one
     row per DwC determination (not per field); its workflow rules are shared with
     annotations through `app/workflow.py` — see *Identifications* in `docs/annotation-schema.md`.
-    Creating one takes `users.is_identifier`, a flag beside the role (contributor or reviewer
+    Creating one takes `users.is_identifier`, a flag beside the role (contributor or curator
     may hold it; admins always may), set only by an admin on `/admin/users` — see *The identifier flag*.
   - `data/reference.sqlite` — `collectors`, `collector_alias`, `sampling_event`,
     `sampling_event_actor`, `taicol_taxon`, `taicol_release` (`RefBase` /
@@ -57,7 +60,7 @@ exchanges the `code` for the iD+name (from the `/authenticate` token response) �
 `User` keyed on `orcid` → issues our JWT. Config via plain `ORCID_*` env vars — no `NDB_` prefix (per-field `validation_alias` in
 `config.py`); see `.env.example`. `ORCID_ADMIN_IDS` grants `admin` on first sign-in, else
 `contributor`. `seed.py` still
-creates the three demo `User` *rows* (`curator/reviewer/admin@tbia.test`, no password) so
+creates the three demo `User` *rows* (`contributor/curator/admin@tbia.test`, no password) so
 local dev + tests have deterministic users; tests mint JWTs directly via `auth.create_token`
 (`conftest.auth_header`). Switching ORCID client id later (personal→official) is just an
 `.env` change — users are keyed on iD, so sessions and data survive.
@@ -106,9 +109,9 @@ local dev + tests have deterministic users; tests mint JWTs directly via `auth.c
     one choice to every field in a submission and may override for that submission
     alone (`frontend/src/licenses.ts` mirrors the vocabulary; nothing is kept in
     `localStorage` — the profile is the memory).
-  - **Only the contributor may relicense, at any time, in any status.** A reviewer
-    may edit a *value* but never restate someone else's terms, not even as admin.
-    There is no freeze after `accepted`: what cannot be revoked is the copy a
+  - **Only the contributor may relicense, at any time, in any status.** Nobody
+    restates someone else's terms, not even an admin or the institution's curator.
+    There is no freeze after verification: what cannot be revoked is the copy a
     provider already took, not the record. An export is a **snapshot** — it states
     the terms in force when it ran, the delivered file keeps them, the next export
     carries the change. That is why `export.py` reads the current value and pins
@@ -149,7 +152,11 @@ overlay on a record page is in `frontend/CLAUDE.md`. Rules that hold from anywhe
   trip; per-event/per-trip counts match by collector and date window only, and stay out
   of the export path.
 - **Drafts are private.** They appear on `/me` and nowhere else — not the feed, a public
-  contributor page, the ranking, or a record overlay (`draft` and `rejected` never overlay).
+  contributor page, the ranking, or a record overlay.
+- **Nobody reviews a post; the record shows the community value.** Each field's shown
+  value is decided once, server-side, by `app/consensus.py` and stored as `is_current`;
+  a curator (an institution account, `users.institution_code`, scoped by `app/curation.py`)
+  may verify one. Never re-derive it in a reader or in the browser.
 
 ## Explore's URL
 

@@ -22,15 +22,15 @@ import {
 } from "./cdp.mjs";
 
 class ContribPage extends Page {
-  /** The board's rows: [{ href, name, accepted, submitted, records }]. */
+  /** The board's rows: [{ href, name, current, posted, records }]. */
   boardRows() {
     return this.eval(`[...document.querySelectorAll('a[href^="/contributors/"]')]
       .map((a) => {
         const cells = [...a.children].map((c) => c.innerText.trim());
         return cells.length >= 5 ? {
           href: a.getAttribute("href"), name: cells[1],
-          accepted: Number(cells[2].replace(/,/g, "")),
-          submitted: Number(cells[3].replace(/,/g, "")),
+          current: Number(cells[2].replace(/,/g, "")),
+          posted: Number(cells[3].replace(/,/g, "")),
           records: Number(cells[4].replace(/,/g, "")),
         } : null;
       }).filter(Boolean)`);
@@ -119,10 +119,10 @@ async function main() {
       // The relational assertion: the row's three numbers are the page's three
       // numbers. This is what the shared `count_columns` on the server buys.
       const stats = await page.stats();
-      check("accepted matches the row", stats.includes(first.accepted),
-        `row ${first.accepted}, page ${JSON.stringify(stats)}`);
-      check("submitted matches the row", stats.includes(first.submitted),
-        `row ${first.submitted}, page ${JSON.stringify(stats)}`);
+      check("shown matches the row", stats.includes(first.current),
+        `row ${first.current}, page ${JSON.stringify(stats)}`);
+      check("posted matches the row", stats.includes(first.posted),
+        `row ${first.posted}, page ${JSON.stringify(stats)}`);
       check("records matches the row", stats.includes(first.records),
         `row ${first.records}, page ${JSON.stringify(stats)}`);
     });
@@ -142,13 +142,12 @@ async function main() {
     // change a filled gap only showed as a row in the history, while the field
     // it filled still read "missing".
     await test("an annotation reaches the record's own fields", async () => {
-      // Deliberately not "the first row": a draft is private working state and
-      // a rejected value is one a reviewer refused, so neither is shown as the
-      // specimen's value — a record carrying only those would rightly show no
-      // overlay at all.
+      // Deliberately not "the first row": a draft is private working state, and
+      // a withdrawn or outvoted value is not the field's shown value — a record
+      // carrying only those would rightly show no overlay at all.
       const groups = await page.groups();
       const usable = groups.find((g) =>
-        g.rows.some((r) => !/退回|rejected|草稿|draft/i.test(r)));
+        g.rows.some((r) => /社群共識|Community value|已驗證|Verified/i.test(r)));
       const href = usable?.href || "";
       check("a record with a live contribution", !!href,
         groups.map((g) => g.heading).join(" ;; ").slice(0, 200));
@@ -217,7 +216,7 @@ async function main() {
     // it is one person's work plus their own settings — nobody else's.
     await test("the personal page is the other half, and /dashboard leads to it", async () => {
       await page.goto("/");
-      const signedIn = await page.devLogin("curator@tbia.test");
+      const signedIn = await page.devLogin("contributor@tbia.test");
       if (!signedIn) {
         check("dev login is off — skipping the personal page", true,
           "set NDB_DEV_LOGIN=true to cover it");
