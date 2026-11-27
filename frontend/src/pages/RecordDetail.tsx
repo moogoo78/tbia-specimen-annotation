@@ -9,7 +9,7 @@ import type { ExtractedField, FieldState, OccurrenceDetail } from "../api/types"
 import { useAuth } from "../auth";
 import { Button, CompletenessDots, GroupTag, SourceTag, Spinner, StatusPill, WorkPanel, catalogLabel, fieldGrid } from "../components/ui";
 import { MediaGallery } from "../components/MediaGallery";
-import { IdentificationPanel, TAXON_RANK_OPTIONS, canIdentify } from "../components/IdentificationPanel";
+import { IdentificationPanel, TAXON_RANK_OPTIONS } from "../components/IdentificationPanel";
 import { LICENSES, LICENSE_LABELS, LICENSE_URIS, SHOW_LICENSE_UI, asLicense, licenseLabel } from "../licenses";
 import type { License } from "../licenses";
 import { contributorLabel, isAnonymous } from "../contributors";
@@ -277,15 +277,16 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
             </div>
             <div style={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 5, flexShrink: 0 }}>
               <FocusButton onClick={() => { setWorkTab("gaps"); onFocus(); }} />
-              {/* Signed out, it leads to sign-in; signed in without the flag
-                  there is nothing to add, so no button. */}
-              {(!user || canIdentify(user)) && <button onClick={() => { setWorkTab("ident"); setIdentIntent(true); onFocus(); }} title={tr("detail.identifyHint")} style={{
+              {/* Shown to everyone: signed out it leads to sign-in, and without
+                  the identifier flag it opens the tab on the note saying how to
+                  get it — hiding it left no sign that identifying exists. */}
+              <button onClick={() => { setWorkTab("ident"); setIdentIntent(true); onFocus(); }} title={tr("detail.identifyHint")} style={{
                 display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5, padding: "4px 12px",
                 background: t.panel, color: t.accent, border: `1px solid ${t.accent}`, borderRadius: 2,
                 cursor: "pointer", fontFamily: t.sans, fontSize: 12, fontWeight: 600, whiteSpace: "nowrap",
               }}>
                 + {tr("ident.add")}
-              </button>}
+              </button>
             </div>
           </div>
         );

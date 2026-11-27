@@ -380,9 +380,10 @@ Admin-only (`require_role("admin")`, `backend/app/api/users.py`):
   does not.
 - **Withdrawing the flag stops new identifications only.** What the person already
   identified stays theirs.
-- The record page shows a non-identifier a note in place of the form and drops its
-  *+ Add identification* button (`canIdentify` in `IdentificationPanel.tsx`) — UI only;
-  the API is the authority.
+- The record page shows a non-identifier a note in place of the form, telling them to
+  contact a site admin for the flag (`canIdentify` in `IdentificationPanel.tsx`). The
+  preview's *+ Add identification* button stays for them and opens on that note, so the
+  feature is never invisible — UI only; the API is the authority.
 
 Note:
 - **`admin` grants one thing beyond any curator: the AI transcription route.**
