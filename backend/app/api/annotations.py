@@ -231,9 +231,6 @@ async def create_annotation(
     if record is None:
         raise HTTPException(status_code=404, detail="Occurrence not found")
     workflow.check_create_status(body.status)
-    if body.status == "posted":
-        # A private draft collides with nobody; posting is what a lock blocks.
-        assignments.check_unlocked(db, occ_id, user)
     license = workflow.resolve_license(body.license, user)
 
     ann = Annotation(
@@ -252,6 +249,10 @@ async def create_annotation(
         license=license,
         contributor_id=user.id,
     )
+    if ann.status == "posted":
+        # A private draft collides with nobody; posting is what a lock blocks
+        # (agreeing — the same value again — excepted).
+        assignments.check_unlocked(db, occ_id, user, "annotation", ann)
     db.add(ann)
     if ann.status == "posted":
         assignments.complete_for(db, occ_id, user, ann)
@@ -284,7 +285,7 @@ def update_annotation(
         posting = body.status == "posted"
         if posting and ann.contributor_id == user.id and ann.status == "draft":
             # A draft saved before a lock must not post during it.
-            assignments.check_unlocked(db, ann.occurrence_id, user)
+            assignments.check_unlocked(db, ann.occurrence_id, user, "annotation", ann)
         workflow.apply_status(ann, body.status, user)
         if posting:
             assignments.complete_for(db, ann.occurrence_id, user, ann)

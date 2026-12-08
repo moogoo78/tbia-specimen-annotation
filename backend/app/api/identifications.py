@@ -95,7 +95,6 @@ async def create_identification(
         raise HTTPException(status_code=404, detail="Occurrence not found")
     if body.status != "posted":
         raise HTTPException(status_code=400, detail="identifications are posted directly; there are no drafts")
-    assignments.check_unlocked(db, occ_id, user)
     license = workflow.resolve_license(body.license, user)
 
     values = {f: _clean(f, getattr(body, f)) for f in IDENT_FIELDS}
@@ -111,6 +110,7 @@ async def create_identification(
         contributor_id=user.id,
         **values,
     )
+    assignments.check_unlocked(db, occ_id, user, "identification", ident)
     db.add(ident)
     assignments.complete_for(db, occ_id, user, ident)
     consensus.recompute_row(db, "identification", ident)

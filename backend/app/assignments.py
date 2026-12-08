@@ -110,11 +110,31 @@ def may_write(db: Session, task: CourseTask | None, user: User | None) -> bool:
     return owner == user.id
 
 
-def check_unlocked(db: Session, occurrence_id: str, user: User) -> None:
+def _is_agreement(db: Session, kind: str, occurrence_id: str, row: Any) -> bool:
+    """Whether `row` repeats a value already posted on its field — which is how
+    Agree works here (it posts the same value under the agreer's name). That
+    adds no new value to the record, so a lock does not block it."""
+    from . import consensus
+
+    model = consensus._model(kind)
+    field = consensus.field_of(kind, row)
+    key = consensus.value_key(kind, row)
+    q = select(model).where(model.occurrence_id == occurrence_id, model.status == "posted")
+    if kind == "annotation":
+        q = q.where(model.field == field)
+    return any(consensus.value_key(kind, r) == key for r in db.execute(q).scalars())
+
+
+def check_unlocked(db: Session, occurrence_id: str, user: User,
+                   kind: str | None = None, row: Any = None) -> None:
     """409 when the record is locked to someone else. Names nobody: the detail
-    carries the end date only, and the record page shows the same."""
+    carries the end date only, and the record page shows the same. Pass the
+    row being posted (`kind` + `row`) so agreeing with a value already on the
+    record goes through."""
     task = live_lock(db, occurrence_id)
     if not may_write(db, task, user):
+        if row is not None and kind and _is_agreement(db, kind, occurrence_id, row):
+            return
         until = utc(task.locked_until).date().isoformat()
         raise HTTPException(
             status_code=409,
@@ -248,6 +268,10 @@ async def assign(db: Session, course: Course, teacher: User, members: list[Cours
     room = max(0, COURSE_LOCK_CAP - _live_lock_count(db, course.id))
     total = min(sum(need.values()), room)
     ids = await candidates(db, course.id, where, params, total)
+    # The candidates were read through DuckDB, outside this session: drop any a
+    # concurrent assign took since, so two runs cannot lock one record twice.
+    taken = _taken_ids(db, course.id, ids)
+    ids = [i for i in ids if i not in taken]
 
     at = now()
     until = lock_end(course, at)

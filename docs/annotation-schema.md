@@ -412,8 +412,9 @@ plan is `openspec/changes/add-course-assignments/`). Called **course** in code b
   teacher seeing their name, ORCID iD and progress, and the join screen says so.
 - **Assigning** re-runs Explore's own filter (`POST /api/courses/{id}/assign?<Explore
   query>`) and tops each student up to their goal (at most 200), gaps first. A record that
-  already has a task in this course, or is open or done in any course, is never dealt out
-  again. That exclusion is inside the DuckDB query (`NOT EXISTS` over `ann.course_tasks`),
+  already has a task in this course, or is open (even past its lock date) or done in any
+  course, is never dealt out again. An abandoned course therefore holds its unfinished
+  records back from other courses until it is archived. That exclusion is inside the DuckDB query (`NOT EXISTS` over `ann.course_tasks`),
   because the completeness flags never change: filtered afterwards, a re-run would hand
   out the same records. A course holds at most 2,000 live locks.
 
@@ -434,7 +435,8 @@ While it is live, everyone but the student, the course's teacher and admins gets
 - creating an identification
 - `transcribe-request` and `transcribe-now`
 
-It never blocks agreeing, disagreeing, verifying, withdrawing, relicensing (only the
+It never blocks agreeing (posting the same value someone already posted on that field,
+normalised as `consensus.value_key` does, which is how Agree works), disagreeing, verifying, withdrawing, relicensing (only the
 contributor may relicense, at any time, in any status), saving a private draft, or the
 extract endpoints, which write nothing. Posted values are immutable anyway (*Status
 lifecycle*), so there is no "edit" to guard. Every check goes through

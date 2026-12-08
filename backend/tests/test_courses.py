@@ -365,3 +365,35 @@ def test_utc_normalises_naive_datetimes():
     naive = datetime(2026, 1, 1, 12, 0)
     assert utc(naive).tzinfo is timezone.utc
     assert utc(naive) < datetime(2026, 1, 1, 13, 0, tzinfo=timezone.utc)
+
+
+def test_agreeing_passes_the_lock_but_a_new_value_does_not(client, course):
+    # A value already on r2 before the lock.
+    assert _post(client, IDENTIFIER, "r2", value="Yangmingshan").status_code == 200
+    _assign(client, course["id"], body={"member_ids": [_uid(client, STUDENT_A)]})
+    assert _task_of(client, STUDENT_A)[0]["occurrence_id"] == "r2"
+    # Agree = the same value again (normalised as consensus.value_key does).
+    assert _post(client, STRANGER, "r2", value="  yangmingshan ").status_code == 200
+    assert _post(client, STRANGER, "r2", value="Somewhere else").status_code == 409
+
+
+def test_agreeing_with_an_identification_passes_the_lock(client, course):
+    from app.db import SessionLocal
+    from app.models import User
+
+    ident = {"scientific_name": "Chilodontia laevis", "name_according_to": "Flora of Taiwan"}
+    assert client.post("/api/occurrences/r2/identifications", headers=_h(client, IDENTIFIER),
+                       json=ident).status_code == 200
+    _assign(client, course["id"], body={"member_ids": [_uid(client, STUDENT_A)]})
+    with SessionLocal() as db:
+        db.query(User).filter(User.email == STRANGER).update({"is_identifier": True})
+        db.commit()
+    try:
+        s = _h(client, STRANGER)
+        assert client.post("/api/occurrences/r2/identifications", headers=s, json=ident).status_code == 200
+        other = {**ident, "scientific_name": "Chilodontia other"}
+        assert client.post("/api/occurrences/r2/identifications", headers=s, json=other).status_code == 409
+    finally:
+        with SessionLocal() as db:
+            db.query(User).filter(User.email == STRANGER).update({"is_identifier": False})
+            db.commit()

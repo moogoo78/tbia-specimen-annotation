@@ -56,6 +56,14 @@ export function AssignToCourse({ filters, total }: { filters: Filters; total: nu
               <div style={{ color: t.fgMuted, fontSize: 11, marginBottom: 8 }}>
                 {tr("course.assignExplain", { n: total.toLocaleString() })}
               </div>
+              {/* Gaps first puts imageless records first (a missing image lowers
+                  the completeness score), and a student cannot transcribe a
+                  label nobody photographed. The server stays neutral; say so here. */}
+              {!filters.has_media && (
+                <div data-assign-no-media style={{ color: t.warn, fontSize: 11, marginBottom: 8 }}>
+                  {tr("course.noMediaWarn")}
+                </div>
+              )}
               <select value={chosen ?? ""} onChange={(e) => setCourseId(Number(e.target.value))} style={{
                 width: "100%", marginBottom: 8, border: `1px solid ${t.border}`, background: t.panelAlt,
                 fontSize: 12, padding: "3px 4px", fontFamily: t.sans,

@@ -53,8 +53,9 @@ NOT exceed 200.
 
 A teacher SHALL be able to assign records to a course using the same filter parameters as
 the occurrence search. Each selected member SHALL be given records up to their goal minus
-their open and completed tasks, taken in gaps-first order. A record that already holds a
-live lock SHALL NOT be assigned. The system SHALL store the assigned record ids, so a later
+their open and completed tasks, taken in gaps-first order. A record that already has a task
+in the course, or an open (live or expired) or completed task in any course, SHALL NOT be
+assigned. The system SHALL store the assigned record ids, so a later
 change to the data or the filter does not change what was assigned, and SHALL report how
 many records each member received and how many were short.
 
@@ -127,9 +128,16 @@ SHALL state the lock's end date and SHALL NOT identify the assignee.
 
 ### Requirement: What a lock never blocks
 
-A live lock SHALL NOT prevent anyone from disagreeing or undoing a disagreement, verifying or
+A live lock SHALL NOT prevent anyone from agreeing with a value already posted on the record
+(posting the same value again), disagreeing or undoing a disagreement, verifying or
 unverifying, withdrawing their own contribution, relicensing their own contribution, saving
 a private draft, or requesting a label extraction proposal.
+
+#### Scenario: Agreeing during a lock
+
+- **WHEN** a contributor who is not the assignee posts, on a locked record, the same value
+  someone already posted on that field
+- **THEN** it is accepted, while a different value is refused with 409
 
 #### Scenario: Relicensing during a lock
 

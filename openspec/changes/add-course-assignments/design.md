@@ -69,8 +69,16 @@ existing tables.
 A unique `occurrence_id` would make a record assignable once, ever — a second course next
 year could never use it. The rule instead: at most one task per occurrence that is `open`
 and has `locked_until > now`. A partial index cannot express a condition on the current
-time, so the assign transaction checks it. SQLite serialises writers, so two teachers
-assigning at once cannot both pass the check.
+time, so assignment checks it. The candidates are read through DuckDB, outside the write
+session, so `assign` re-checks them against SQLite just before inserting and drops any a
+concurrent run took in between. That leaves only the instant between that re-check and the
+commit, which a classroom tool can accept.
+
+**Expired open tasks still hold their records back from new assignments.** An expired task
+no longer locks anything — anyone may post on the record — but it is still on its student's
+list, so dealing the record to another course would put it on two lists at once. An
+abandoned course therefore keeps its unfinished records out of other courses' assignments
+until it is archived, which returns its open tasks.
 
 ### A lock is a fixed date, not a renewed lease
 
@@ -110,7 +118,8 @@ posted value is immutable, `workflow.check_content_edit`, so editing one is not 
 | `POST /occurrences/{id}/identifications` | a new determination |
 | `POST /occurrences/{id}/transcribe-request`, `transcribe-now` | queues AI cost for a record someone else is reading |
 
-Never blocked: disagree and its undo, verify and unverify, withdraw, and relicensing.
+Never blocked: **agreeing** (posting the same value someone already posted on that field,
+which is how Agree works here: it adds no new value), disagree and its undo, verify and unverify, withdraw, and relicensing.
 Agreeing or disagreeing concerns values already on the record, which the student is not
 writing; a curator's verification is the institution's statement and outranks a course;
 withdrawing takes a value away rather than adding one; and *only the contributor may
