@@ -185,6 +185,24 @@
           ]
         }
       }
+    },
+    "NPUST": {
+      "name": "國立屏東科技大學",
+      "datasets": {
+        "naturedb-ppi-5": {
+          "code": "PPI",
+          "name": "屏科大森林系植物標本館 (PPI)",
+          "groups": [
+            "Plantae"
+          ],
+          "local": {
+            "source": "naturedb",
+            "file": "local/ppi-tbia.jsonl",
+            "id_prefix": "ppi-",
+            "rights_holder": "國立屏東科技大學森林系植物標本館"
+          }
+        }
+      }
     }
   },
   "aggregators": {

@@ -1,4 +1,4 @@
-.PHONY: install backend-install frontend-install prepare inspect build-db seed seed-collectors sync-collectors seed-sampling-events seed-taicol api web test build dump-annotations clean
+.PHONY: install backend-install frontend-install prepare append-local inspect build-db seed seed-collectors sync-collectors seed-sampling-events seed-taicol api web test build dump-annotations clean
 
 PY := backend/.venv/bin/python
 PIP := backend/.venv/bin/pip
@@ -18,6 +18,14 @@ frontend-install:
 # Idempotent — run it after every ETL refresh. This is what the API reads.
 prepare:
 	cd backend && .venv/bin/python -m ingest.prepare $(if $(DB),--db ../$(DB),)
+
+# Step 3b, between build-db and prepare: append the non-TBIA datasets that
+# registry.json marks `local` (e.g. PPI, exported from NatureDB into
+# data/local/), tagged occurrence.data_source <> 'tbia'. Idempotent. build-db
+# recreates the store, so re-run this after every refresh.
+#   make append-local DB=data/tbia.new.duckdb
+append-local:
+	cd backend && .venv/bin/python -m ingest.append_local $(if $(DB),--db ../$(DB),)
 
 # Step 1 of a data refresh: summarise a downloaded export and diff it against
 # data/registry.json. Read-only — writes <name>-summary.md + <name>-datasets.csv

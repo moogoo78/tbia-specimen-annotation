@@ -33,6 +33,18 @@
         { "suffix": "x", "long_edge": 2048 },
         { "suffix": "o", "long_edge": 4096 }
       ]
+    },
+    {
+      "id": "naturedb-ppi",
+      "note": "國立屏東科技大學森林系植物標本館 (PPI) herbarium sheets, ~17k images, appended from NatureDB (registry.json local dataset, not via TBIA). Verified 2026-12-08 against PPI_79310 (l 736x1024, x 1472x2048, o 2943x4096) and 6 random sheets: -l/-x/-o all 200.",
+      "url_prefix": "https://naturedb.s3.ap-northeast-1.amazonaws.com/ppi/specimens/",
+      "pattern": "-{suffix}.jpg",
+      "canonical": "l",
+      "sizes": [
+        { "suffix": "l", "long_edge": 1024 },
+        { "suffix": "x", "long_edge": 2048 },
+        { "suffix": "o", "long_edge": 4096 }
+      ]
     }
   ]
 }

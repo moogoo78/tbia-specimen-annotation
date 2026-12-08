@@ -6,7 +6,7 @@ Step 3 of the refresh (see ``ingest/common.py``). A row is kept when its
 
     occurrence  one row per record, every CSV column snake_cased, plus the
                 registry's institution_code / institution_name / dataset_code /
-                groups
+                groups, and data_source = 'tbia' (append_local.py adds the rest)
     dataset     one row per tbia_dataset_id, with num_of_rows,
                 n_source_dataset_ids and in_registry
 
@@ -15,6 +15,7 @@ flags and indexes the API queries. Build to a side path and swap after
 preparing, so a live store is never served without its flags:
 
     python -m ingest.build --zip ../tmp/tbia_xxx.zip --db ../data/tbia.new.duckdb
+    python -m ingest.append_local --db ../data/tbia.new.duckdb   # non-TBIA sources
     python -m ingest.prepare --db ../data/tbia.new.duckdb
     mv ../data/tbia.new.duckdb ../data/tbia.duckdb
 
@@ -114,7 +115,8 @@ def load_occurrence(con, csv_path: str, table: str, select_list: str) -> None:
           COALESCE(r.institution_code, {sql_str(GBIF)}) AS "institution_code",
           COALESCE(r.institution_name, {sql_str(GBIF)}) AS "institution_name",
           r.dataset_code AS "dataset_code",
-          r.groups AS "groups"
+          r.groups AS "groups",
+          'tbia' AS "data_source"
         FROM read_csv({sql_str(csv_path)}, header=true, all_varchar=true) AS s
         LEFT JOIN registry_map AS r
           ON s."tbiaDatasetID" = r.tbia_dataset_id
@@ -163,7 +165,7 @@ def report(con, table: str) -> None:
         SELECT m.institution_code, m.tbia_dataset_id
         FROM registry_map m
         LEFT JOIN dataset d ON d.tbia_dataset_id = m.tbia_dataset_id
-        WHERE d.tbia_dataset_id IS NULL
+        WHERE d.tbia_dataset_id IS NULL AND NOT m.local
         ORDER BY 1, 2
     """).fetchall()
     if unmatched:
@@ -245,6 +247,7 @@ def main() -> None:
     rel_db = os.path.relpath(args.db, REPO)
     print(f"\nDone in {time.time() - t0:.1f}s -> {args.db}")
     print("The store has no completeness flags yet — the API cannot serve it. Next:")
+    print(f"  cd backend && .venv/bin/python -m ingest.append_local --db ../{rel_db}")
     print(f"  cd backend && .venv/bin/python -m ingest.prepare --db ../{rel_db}")
 
 

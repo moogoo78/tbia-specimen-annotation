@@ -126,7 +126,9 @@ def registry_section(datasets: dict, registry_path: str) -> list[str]:
                  f"{len({r['institution_code'] for r in curated.values()})} source(s).")
     lines.append("")
 
-    gone = [(ds_id, r) for ds_id, r in curated.items() if ds_id not in datasets]
+    # Local datasets (append_local.py) never come from the export: not "missing".
+    gone = [(ds_id, r) for ds_id, r in curated.items()
+            if ds_id not in datasets and not r["local"]]
     lines += ["### Curated but missing from this export", ""]
     if gone:
         lines += ["Keeping these in registry.json ingests nothing.", "",

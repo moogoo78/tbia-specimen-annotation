@@ -43,7 +43,8 @@ TIMESTAMP_COLS = {"created", "modified", "standardDate", "sourceCreated", "sourc
 
 # Columns the pipeline adds itself — excluded when an existing store is used as
 # the column baseline, since the export never carries them.
-BUILD_ADDED = ("institution_code", "institution_name", "dataset_code", "groups")
+BUILD_ADDED = ("institution_code", "institution_name", "dataset_code", "groups",
+               "data_source")
 PREPARE_ADDED = ("has_coordinates", "has_date", "has_identification", "has_media",
                  "year", "completeness_score")
 
@@ -181,6 +182,8 @@ def flatten_registry(reg: dict) -> list[dict]:
                     "dataset_code": ds.get("code"),
                     "groups": ds.get("groups") or None,
                     "dataset_name": ds.get("name"),
+                    # Not from the TBIA export: append_local.py loads it from a file.
+                    "local": bool(ds.get("local")),
                 })
     if not rows:
         sys.exit("registry lists no datasets — nothing would be ingested")

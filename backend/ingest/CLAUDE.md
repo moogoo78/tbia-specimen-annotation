@@ -11,6 +11,7 @@ steps, one of which is a human:
 make inspect ZIP=tmp/tbia_xxx.zip         # 1. ~3 min; writes <name>-summary.md + -datasets.csv
                                           # 2. read the summary, edit data/registry.json
 make build-db ZIP=tmp/tbia_xxx.zip DB=data/tbia.new.duckdb   # 3. ~75s
+make append-local DB=data/tbia.new.duckdb                     # 3b. ~3s, non-TBIA datasets
 make prepare DB=data/tbia.new.duckdb                          # 4. ~12s
 mv data/tbia.new.duckdb data/tbia.duckdb                      # swap in
 ```
@@ -70,3 +71,23 @@ check the export before dropping an entry.
 
 The Explore **Source** facet is driven by that merged response; selecting a source
 expands to the union of its `tbia_dataset_id`s.
+
+## Local (non-TBIA) datasets — `append_local.py`
+
+A registry dataset with a `local` block is **not** from the TBIA export: `append_local.py`
+loads it from a file under `data/` (gitignored, so copy it to each deployment) into the same
+`occurrence` table, with `data_source` = the block's `source`. Every TBIA row carries
+`data_source = 'tbia'` (set by `build.py`; backfilled on older stores). So one table serves
+search/facets/exports unchanged, and `WHERE data_source = 'tbia'` is the pure snapshot.
+
+- **Why one table, not two:** every query in `app/` reads `occurrence`; a second table would
+  mean a UNION in each of them and a second set of indexes/roll-ups in `prepare.py`.
+- **Why the rows live in a file:** `build.py` deletes the store on every refresh. The file is
+  the durable copy; `append-local` replays it (idempotent) after each build.
+- `inspect.py` and `build.py` skip local datasets when reporting "curated but missing", so
+  do not delete a `local` entry because the TBIA export lacks it — it never will have it.
+- First local source: **PPI** (`naturedb-ppi-5`, `data/local/ppi-tbia.jsonl`), exported
+  from NatureDB with `scripts/script-export-ppi-tbia-shape.py` in that repo (drives its
+  `/tbia/v2/occurrence` serializer, adds `naturedbUnitID`). Row id = `ppi-<unit id>`, the
+  annotation key; `occurrence_id` = the ARK/page URL that NatureDB's TBIA feed would publish —
+  the crosswalk if TBIA ever harvests PPI itself and the local copy must be retired.
