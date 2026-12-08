@@ -3,7 +3,12 @@
 # host first to populate ./data, then `docker compose up`.
 services:
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      # Match the user: line below, so the image has a passwd entry for it.
+      args:
+        UID: ${DOCKER_UID:-1000}
+        GID: ${DOCKER_GID:-1000}
     # Run as the host user, not root. ./data is bind-mounted, so a root
     # container leaves annotations.sqlite/reference.sqlite owned by root:644 —
     # and then `make seed` on the host fails with "attempt to write a readonly
