@@ -409,7 +409,7 @@ path to confirm it reports as blocked by robots.txt.
 |---|---|
 | Logs | `docker compose -f docker-compose.prod.yml logs -f` |
 | Restart | `docker compose -f docker-compose.prod.yml restart` |
-| Update code | `git pull && docker compose -f docker-compose.prod.yml up -d --build` |
+| Update code | `git pull && docker compose -f docker-compose.prod.yml up -d --build`, then purge the edge (*Updating the occurrence data*) |
 | Stop | `docker compose -f docker-compose.prod.yml down` |
 | Backup state | `sqlite3 data/annotations.sqlite "VACUUM INTO 'data/annotations.$(date +%F).sqlite'"` (the only irreplaceable store) |
 | Pull a backup to your laptop | `make dump-annotations HOST=ubuntu@<elastic-ip>` → `data/backups/prod/annotations.prod.<ts>.sqlite` |
@@ -442,17 +442,38 @@ DuckDB is rebuilt from scratch by the TBIA ETL. Take the fresh export, run
 
 **Then purge the cache.** The `s-maxage=3600` on the read API is what makes a
 refresh look like it didn't take: the new store is live, and the edge keeps
-serving the old counts for up to an hour. Cloudflare dashboard → **Caching →
-Configuration → Purge Everything**, or restrict it to the API:
+serving the old counts for up to an hour. Purging only empties the edge, which
+refills from the origin as people visit, so it is safe at any time.
+
+In the dashboard: Cloudflare → your domain → **Caching → Configuration → Purge
+Everything**. From the command line you need the zone ID (the domain's
+Overview page, right-hand column) and an API token with the *Zone → Cache
+Purge* permission (My Profile → API Tokens):
 
 ```bash
+# After a code deploy, or code and data together: everything.
+curl -X POST "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/purge_cache" \
+  -H "Authorization: Bearer $CF_API_TOKEN" -H "Content-Type: application/json" \
+  --data '{"purge_everything":true}'
+
+# After a data refresh or re-seed alone: just the API.
 curl -X POST "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/purge_cache" \
   -H "Authorization: Bearer $CF_API_TOKEN" -H "Content-Type: application/json" \
   --data '{"prefixes":["your-domain.org/api/"]}'
 ```
 
+Check it took: the first request after a purge reports `MISS`, later ones `HIT`,
+and the total is the new store's.
+
+```bash
+curl -sI "https://your-domain.org/api/occurrences?limit=1" | grep -i cf-cache-status
+curl -s "https://your-domain.org/api/occurrences?limit=1" | python3 -c "import sys,json; print(json.load(sys.stdin)['total'])"
+```
+
 The same applies after re-seeding curated data, since `/api/collectors*`,
 `/api/sampling-events*` and `/api/stories*` are all on the long tier.
+`scripts/deploy.sh` purges on its own when `CF_ZONE_ID` and `CF_API_TOKEN` are
+set in `scripts/deploy.env`; a deploy by hand has to do it as above.
 
 ## Updating the curated data
 
