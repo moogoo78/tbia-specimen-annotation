@@ -104,6 +104,8 @@ ADDED_COLUMNS = {
         ("last_login_at", "DATETIME"),
         # Null = linked to no institution; an admin sets it with the curator role.
         ("institution_code", "VARCHAR(64)"),
+        # Off for everyone who existed before the flag: an admin grants it.
+        ("is_teacher", "BOOLEAN DEFAULT 0"),
     ],
     "annotations": [
         ("license", "VARCHAR(32) DEFAULT 'CC-BY-NC-4.0'"),
@@ -118,6 +120,8 @@ ADDED_COLUMNS = {
         ("verified_by", "INTEGER"),
         ("verified_at", "DATETIME"),
         ("is_current", "BOOLEAN DEFAULT 0"),
+        # Null = done for no course, which is every row from before courses.
+        ("course_task_id", "INTEGER"),
     ],
     # The transcription itself, on the request that asked for it. Null on every
     # existing row: those runs wrote `ai` annotations instead, which are left
@@ -128,7 +132,7 @@ ADDED_COLUMNS = {
     "identifications": [
         ("scientific_name_id", "TEXT"), ("name_according_to", "TEXT"),
         ("verified_by", "INTEGER"), ("verified_at", "DATETIME"),
-        ("is_current", "BOOLEAN DEFAULT 0"),
+        ("is_current", "BOOLEAN DEFAULT 0"), ("course_task_id", "INTEGER"),
     ],
 }
 

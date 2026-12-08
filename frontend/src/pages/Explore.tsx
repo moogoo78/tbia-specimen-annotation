@@ -16,6 +16,7 @@ import { TableView, GridView, SplitList } from "../components/Results";
 import { MapView } from "../components/MapView";
 import { RecordDetailView } from "./RecordDetail";
 import { Spinner } from "../components/ui";
+import { AssignToCourse } from "../components/AssignToCourse";
 
 type ArrayKey = "bio_group" | "kingdom_c" | "county" | "taxon_rank" | "basis_of_record" | "type_status" | "dataset_name";
 type FlagKey = "missing_coordinates" | "missing_date" | "missing_identification" | "has_media";
@@ -314,6 +315,7 @@ export function Explore() {
         <span style={{ fontFamily: t.mono, fontSize: 11, color: t.fgMuted }}>
           <b style={{ color: t.fg }}>{total.toLocaleString()}</b> {tr("search.results")}
         </span>
+        <AssignToCourse filters={effFilters} total={total} />
         <div style={{ display: "flex", border: `1px solid ${t.border}` }}>
           {(["table", "grid", "split", "map"] as View[]).map((v) => (
             <button key={v} onClick={() => setView(v)} title={tr(`view.${v}`)} style={{

@@ -14,6 +14,7 @@ import { Volunteers } from "./pages/Volunteers";
 import { Contributor } from "./pages/Contributor";
 import { MyContributions } from "./pages/MyContributions";
 import { AdminUsers } from "./pages/AdminUsers";
+import { Courses, CourseView, JoinCourse } from "./pages/Courses";
 import { Collector } from "./pages/Collector";
 import { Collectors } from "./pages/Collectors";
 import { History } from "./pages/History";
@@ -54,6 +55,11 @@ export default function App() {
         <Route path="/contributors/:id" element={<Contributor />} />
         <Route path="/me" element={<MyContributions />} />
         <Route path="/admin/users" element={<AdminUsers />} />
+        {/* Courses: a teacher assigns students records with goals, each
+            assignment locking its record until a date (pages/Courses.tsx). */}
+        <Route path="/courses" element={<Courses />} />
+        <Route path="/courses/:id" element={<CourseView />} />
+        <Route path="/join/:code" element={<JoinCourse />} />
         {/* The board was /volunteers (志工) until the rename; keep old links working. */}
         <Route path="/volunteers" element={<Navigate to="/contributors" replace />} />
         <Route path="/collectors" element={<Collectors />} />

@@ -352,6 +352,34 @@ export const api = {
   myAnnotations: (p: { status?: string; limit?: number; offset?: number } = {}) =>
     request<import("./types").ContributionPage & { summary: import("./types").ContributionSummary }>(
       `/annotations/mine?${pageParams(p)}`),
+  // Courses (backend api/courses.py). All per-user, never publicly cached.
+  courses: () => request<import("./types").CourseList>("/courses"),
+  course: (id: number) => request<import("./types").CourseDetail>(`/courses/${id}`),
+  createCourse: (body: { title: string; due_at?: string | null }) =>
+    request<import("./types").Course>("/courses", { method: "POST", body: JSON.stringify(body) }),
+  updateCourse: (id: number, body: { title?: string; due_at?: string | null; clear_due?: boolean; archived?: boolean }) =>
+    request<import("./types").Course>(`/courses/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  regenerateInviteCode: (id: number) =>
+    request<import("./types").Course>(`/courses/${id}/invite-code`, { method: "POST" }),
+  joinCourse: (code: string) =>
+    request<import("./types").Course>("/courses/join", { method: "POST", body: JSON.stringify({ code }) }),
+  setMemberGoal: (id: number, userId: number, goal: number) =>
+    request<{ user_id: number; goal: number }>(`/courses/${id}/members/${userId}`, {
+      method: "PATCH", body: JSON.stringify({ goal }),
+    }),
+  removeMember: (id: number, userId: number) =>
+    request<{ removed: number; returned: number }>(`/courses/${id}/members/${userId}`, { method: "DELETE" }),
+  /** `query` is Explore's own query string, sent unchanged (`filtersToParams`). */
+  assignCourse: (id: number, query: string, memberIds?: number[]) =>
+    request<import("./types").AssignResult>(`/courses/${id}/assign?${query}`, {
+      method: "POST", body: JSON.stringify(memberIds ? { member_ids: memberIds } : {}),
+    }),
+  myTasks: () => request<{ items: import("./types").CourseTask[] }>("/me/tasks"),
+  returnTask: (taskId: number) =>
+    request<import("./types").CourseTask>(`/tasks/${taskId}/return`, { method: "POST" }),
+  updateTask: (taskId: number, body: { assignee_id?: number; locked_until?: string; release?: boolean }) =>
+    request<import("./types").CourseTask>(`/tasks/${taskId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  recordLock: (id: string) => request<import("./types").RecordLock>(`/occurrences/${id}/lock`),
   exportProvider: (datasetName: string, basis: "all" | "verified" = "all") =>
     request<{ dataset_name: string; count: number; deltas: Record<string, unknown>[] }>(
       `/export/provider?dataset_name=${encodeURIComponent(datasetName)}&basis=${basis}&format=json`),

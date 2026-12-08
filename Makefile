@@ -98,6 +98,7 @@ test-web:
 	node frontend/tests/contributions.mjs
 	node frontend/tests/institution-report.mjs
 	node frontend/tests/identification.mjs
+	node frontend/tests/courses.mjs
 
 build:
 	cd frontend && npm run build

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import auth, consensus, curation, duck, extract, notify, pipeline, policy, search, workflow
+from .. import assignments, auth, consensus, curation, duck, extract, notify, pipeline, policy, search, workflow
 from ..annotations_store import _serialize
 from ..config import settings
 from ..contributions_store import attach_records, status_counts
@@ -121,6 +121,8 @@ async def schedule_transcribe(
     record = await duck.query_one("SELECT id FROM occurrence WHERE id = ?", [occ_id])
     if record is None:
         raise HTTPException(status_code=404, detail="Occurrence not found")
+    # Queues vision cost for a record someone else is reading.
+    assignments.check_unlocked(db, occ_id, user)
 
     opts = opts or TranscribeOptions()
     if opts.mode is not None and opts.mode not in ("single", "two_stage"):
@@ -180,6 +182,8 @@ async def transcribe_now(
     record = await duck.query_one("SELECT id FROM occurrence WHERE id = ?", [occ_id])
     if record is None:
         raise HTTPException(status_code=404, detail="Occurrence not found")
+    # Queues vision cost for a record someone else is reading.
+    assignments.check_unlocked(db, occ_id, user)
 
     opts = opts or TranscribeOptions()
     if opts.mode is not None and opts.mode not in ("single", "two_stage"):
@@ -227,6 +231,9 @@ async def create_annotation(
     if record is None:
         raise HTTPException(status_code=404, detail="Occurrence not found")
     workflow.check_create_status(body.status)
+    if body.status == "posted":
+        # A private draft collides with nobody; posting is what a lock blocks.
+        assignments.check_unlocked(db, occ_id, user)
     license = workflow.resolve_license(body.license, user)
 
     ann = Annotation(
@@ -247,6 +254,7 @@ async def create_annotation(
     )
     db.add(ann)
     if ann.status == "posted":
+        assignments.complete_for(db, occ_id, user, ann)
         consensus.recompute_row(db, "annotation", ann)
     db.commit()
     db.refresh(ann)
@@ -273,7 +281,13 @@ def update_annotation(
     if body.license is not None:
         workflow.apply_license(ann, body.license, user)
     if body.status is not None:
+        posting = body.status == "posted"
+        if posting and ann.contributor_id == user.id and ann.status == "draft":
+            # A draft saved before a lock must not post during it.
+            assignments.check_unlocked(db, ann.occurrence_id, user)
         workflow.apply_status(ann, body.status, user)
+        if posting:
+            assignments.complete_for(db, ann.occurrence_id, user, ann)
         consensus.recompute_row(db, "annotation", ann)
 
     db.commit()

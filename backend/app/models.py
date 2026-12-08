@@ -91,6 +91,9 @@ class User(Base):
     # (models.Identification) — transcribing a label needs no standing, saying
     # what the specimen *is* does. Granted only by an admin (api/users.py).
     is_identifier: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Another admin-granted flag beside the role: lets someone run courses
+    # (models.Course, app/assignments.py). Admins may always.
+    is_teacher: Mapped[bool] = mapped_column(Boolean, default=False)
     pw_hash: Mapped[str | None] = mapped_column(String(255))
     # Opt-in to being named *anywhere the site says who contributed* — the
     # ranking, the dashboard's annotation list, a record's history, the
@@ -204,6 +207,9 @@ class Annotation(Base):
     # the export, the ranking and the reports read one column instead of each
     # recomputing consensus. `consensus.recompute` keeps it right.
     is_current: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The course task this contribution completed, set server-side only
+    # (assignments.complete_for), so a course counts work done *for it*.
+    course_task_id: Mapped[int | None] = mapped_column(Integer)
 
     created: Mapped[datetime] = mapped_column(DateTime, default=_now)
     modified: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
@@ -267,6 +273,9 @@ class Identification(Base):
     verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     verified_at: Mapped[datetime | None] = mapped_column(DateTime)
     is_current: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The course task this contribution completed, set server-side only
+    # (assignments.complete_for), so a course counts work done *for it*.
+    course_task_id: Mapped[int | None] = mapped_column(Integer)
 
     created: Mapped[datetime] = mapped_column(DateTime, default=_now)
     modified: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
@@ -356,6 +365,73 @@ class AppSetting(Base):
     value: Mapped[str] = mapped_column(String(255), default="")
     updated: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+# ── Courses (app/assignments.py) ───────────────────────────────────────────
+# "Course", never "class": `class` is a Darwin Core column in the occurrence
+# store. A teacher (`users.is_teacher`) assigns students records with a goal,
+# and an open task locks its record against new values from anyone else until
+# `locked_until` — see `assignments.py` for every rule.
+
+TASK_STATUSES = ("open", "completed", "returned")
+
+
+class Course(Base):
+    __tablename__ = "courses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    invite_code: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    # The default end of every lock in the course; null = 14 days from assignment.
+    due_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Archiving returns every open task, which is what ends its locks.
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    created: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class CourseMember(Base):
+    """A student who joined with the invite code — which is their consent to
+    the course's teacher seeing their name and progress (assignments.py)."""
+
+    __tablename__ = "course_members"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    goal: Mapped[int] = mapped_column(Integer, default=0)
+    joined_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+Index("uq_course_member", CourseMember.course_id, CourseMember.user_id, unique=True)
+
+
+class CourseTask(Base):
+    """One record assigned to one student — NatureDB's `VolunteerTask`, with a
+    lock that ends by itself.
+
+    `occurrence_id` is a DuckDB id, not an FK (as on Annotation). The record is
+    locked while the task is `open` and `locked_until` is in the future; an open
+    task past that date is *expired*, which is derived when read and never
+    stored, so nothing has to run for a forgotten lock to end. Unlike NatureDB
+    the occurrence is not unique here: a record may be assigned again once its
+    lock is over, and `assignments.assign` keeps it to one live lock."""
+
+    __tablename__ = "course_tasks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
+    occurrence_id: Mapped[str] = mapped_column(String(64))
+    assignee_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    assigned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(16), default="open")  # TASK_STATUSES
+    assigned_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    locked_until: Mapped[datetime] = mapped_column(DateTime)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+Index("idx_task_occ_lock", CourseTask.occurrence_id, CourseTask.status, CourseTask.locked_until)
+Index("idx_task_assignee_status", CourseTask.assignee_id, CourseTask.status)
 
 
 class Collector(RefBase):

@@ -41,6 +41,7 @@ class AdminUser(BaseModel):
     role: str
     institution_code: str | None = None
     is_identifier: bool = False
+    is_teacher: bool = False
     created: datetime | None = None
     last_login_at: datetime | None = None
     # Posted rows; "current" is those carrying their field's shown value.
@@ -54,6 +55,7 @@ class AdminUserPatch(BaseModel):
     """Every field optional: send only what changes. `institution_code` ""
     clears it."""
     is_identifier: bool | None = None
+    is_teacher: bool | None = None
     role: str | None = None
     institution_code: str | None = None
 
@@ -77,7 +79,7 @@ def _row(u: User, na=0, naok=0, ni=0, niok=0) -> AdminUser:
         id=u.id, orcid=u.orcid, email=u.email, display_name=u.display_name,
         public_display_name=u.public_display_name, show_in_ranking=bool(u.show_in_ranking),
         role=u.role, institution_code=u.institution_code,
-        is_identifier=bool(u.is_identifier), created=u.created,
+        is_identifier=bool(u.is_identifier), is_teacher=bool(u.is_teacher), created=u.created,
         last_login_at=u.last_login_at, n_annotations=na or 0, n_annotations_current=naok or 0,
         n_identifications=ni or 0, n_identifications_current=niok or 0,
     )
@@ -87,6 +89,7 @@ def _row(u: User, na=0, naok=0, ni=0, niok=0) -> AdminUser:
 def list_users(
     q: str | None = None,
     identifiers: bool = False,
+    teachers: bool = False,
     role: str | None = None,
     sort: str = Query(default="name", pattern=f"^-?({'|'.join(SORTS)})$"),
     limit: int = Query(default=50, le=200),
@@ -105,6 +108,8 @@ def list_users(
                          User.orcid.ilike(like), User.email.ilike(like)))
     if identifiers:
         conds.append(User.is_identifier.is_(True))
+    if teachers:
+        conds.append(User.is_teacher.is_(True))
     if role:
         conds.append(User.role == role)
 
@@ -200,6 +205,9 @@ async def update_user(
         u.institution_code = code
     if body.is_identifier is not None:
         u.is_identifier = body.is_identifier
+    if body.is_teacher is not None:
+        # Withdrawing it stops new courses; existing ones keep running.
+        u.is_teacher = body.is_teacher
     db.commit()
     db.refresh(u)
     return _row(u)

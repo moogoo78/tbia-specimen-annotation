@@ -20,6 +20,8 @@ class UserOut(BaseModel):
     # (the server checks again, curation.can_verify).
     institution_code: str | None = None
     is_identifier: bool = False
+    # May run courses (app/assignments.py); admins always may.
+    is_teacher: bool = False
     show_in_ranking: bool = False
     default_license: str = DEFAULT_LICENSE
 

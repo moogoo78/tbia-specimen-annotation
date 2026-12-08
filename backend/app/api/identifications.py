@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import auth, consensus, curation, duck, taicol, workflow
+from .. import assignments, auth, consensus, curation, duck, taicol, workflow
 from ..db import get_session
 from ..identifications_store import IDENT_FIELDS, serialize
 from ..models import Identification, User, public_name
@@ -95,6 +95,7 @@ async def create_identification(
         raise HTTPException(status_code=404, detail="Occurrence not found")
     if body.status != "posted":
         raise HTTPException(status_code=400, detail="identifications are posted directly; there are no drafts")
+    assignments.check_unlocked(db, occ_id, user)
     license = workflow.resolve_license(body.license, user)
 
     values = {f: _clean(f, getattr(body, f)) for f in IDENT_FIELDS}
@@ -111,6 +112,7 @@ async def create_identification(
         **values,
     )
     db.add(ident)
+    assignments.complete_for(db, occ_id, user, ident)
     consensus.recompute_row(db, "identification", ident)
     db.commit()
     db.refresh(ident)

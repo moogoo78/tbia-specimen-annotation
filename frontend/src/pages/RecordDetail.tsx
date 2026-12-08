@@ -10,6 +10,7 @@ import { useAuth } from "../auth";
 import { Button, CompletenessDots, GroupTag, SourceTag, Spinner, StatusPill, WorkPanel, catalogLabel, fieldGrid } from "../components/ui";
 import { MediaGallery } from "../components/MediaGallery";
 import { IdentificationPanel, TAXON_RANK_OPTIONS } from "../components/IdentificationPanel";
+import { LockBanner, lockKey, useRecordLock } from "../components/CourseLock";
 import { LICENSES, LICENSE_LABELS, LICENSE_URIS, SHOW_LICENSE_UI, asLicense, licenseLabel } from "../licenses";
 import type { License } from "../licenses";
 import { contributorLabel, isAnonymous } from "../contributors";
@@ -333,6 +334,7 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
 
         {/* right column: the work — fill the gaps, or identify */}
         <div style={{ flex: `0 0 ${(annotFrac * 100).toFixed(1)}%`, minWidth: 340, boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 10, paddingLeft: 12 }}>
+          <RecordLockBanner id={String(r.id)} />
           <WorkTabs tab={workTab} onTab={setWorkTab}
             nGaps={r.annotations.length} nIdent={r.identifications?.length ?? 0} />
           {workTab === "gaps"
@@ -690,7 +692,12 @@ function AnnotationPanel({ record }: { record: OccurrenceDetail }) {
     if (!touchedLicense.current) setLicense(profileLicense);
   }, [profileLicense]);
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ["detail", record.id] });
+  // A post can complete a course task, which ends the record's lock.
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["detail", record.id] });
+    qc.invalidateQueries({ queryKey: lockKey(String(record.id)) });
+  };
+  const lock = useRecordLock(String(record.id));
 
   // The record's holding-institution code (from registry.json, keyed by the
   // record's tbia_dataset_id) — shown as a read-only prefix on catalogNumber.
@@ -876,6 +883,19 @@ function AnnotationPanel({ record }: { record: OccurrenceDetail }) {
           <Link to="/login" style={{ color: t.accent }}>{tr("annotate.loginToAnnotate")} →</Link>
         </div>
         <History record={record} canVerify={false} />
+      </WorkPanel>
+    );
+  }
+
+  // Assigned to a course and not to you: the form would only be refused (409).
+  // Agreeing, disagreeing, withdrawing and relicensing are never blocked, so
+  // the history and its actions stay.
+  if (lock?.locked && !lock.can_write) {
+    return (
+      <WorkPanel>
+        <div style={{ fontSize: 12, color: t.fgMuted }}>{tr("course.formLocked")}</div>
+        <History record={record} canVerify={canVerify} userId={user.id}
+          onRelicense={(annId, license) => relicenseMut.mutate({ annId, license })} />
       </WorkPanel>
     );
   }
@@ -1514,3 +1534,7 @@ const inputStyle: React.CSSProperties = {
 const textareaStyle: React.CSSProperties = {
   ...inputStyle, resize: "vertical", fontFamily: t.mono, fontSize: 11, lineHeight: 1.4,
 };
+
+function RecordLockBanner({ id }: { id: string }) {
+  return <LockBanner lock={useRecordLock(id)} />;
+}

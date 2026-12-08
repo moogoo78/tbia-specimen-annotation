@@ -100,15 +100,14 @@ directions, because a mismatch either raises or silently never locks.
 
 ### What a lock blocks, and what it never blocks
 
-Blocked for anyone the lock excludes — every way a new value reaches the record:
+Blocked for anyone the lock excludes — every way a new value reaches the record (a
+posted value is immutable, `workflow.check_content_edit`, so editing one is not a way):
 
 | Endpoint | Why |
 |---|---|
 | `POST /occurrences/{id}/annotations` with `status=posted` | a new value |
 | `PATCH /annotations/{id}` draft → posted | otherwise a draft saved before the lock posts during it |
-| `PATCH /annotations/{id}` `proposed_value` on a posted row | changes a value the record may show |
 | `POST /occurrences/{id}/identifications` | a new determination |
-| `PATCH /identifications/{id}` content of a posted row | as above |
 | `POST /occurrences/{id}/transcribe-request`, `transcribe-now` | queues AI cost for a record someone else is reading |
 
 Never blocked: disagree and its undo, verify and unverify, withdraw, and relicensing.

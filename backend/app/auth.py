@@ -67,3 +67,19 @@ def require_role(*roles: str):
         return user
 
     return checker
+
+
+def optional_user(
+    token: str | None = Depends(oauth2),
+    db: Session = Depends(get_session),
+) -> User | None:
+    """The signed-in user, or None — for public reads whose answer may depend on
+    who asks. An invalid token reads as anonymous rather than failing a public
+    page. `cache.py` never stores a response to a request with Authorization."""
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+        return db.get(User, int(payload["sub"]))
+    except (jwt.PyJWTError, KeyError, ValueError):
+        return None

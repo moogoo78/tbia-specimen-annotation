@@ -148,6 +148,8 @@ export function AppHeader() {
           {group("take-part", tr("nav.participate"), [
             { to: "/contributors", label: tr("nav.volunteers") },
             { to: "/me", label: tr("nav.myContributions"), also: ["/dashboard"] },
+            // Courses need a session: a student joins one, a teacher runs one.
+            ...(user ? [{ to: "/courses", label: tr("nav.courses"), also: ["/join"] }] : []),
           ])}
           {tab("/guide", tr("nav.guide"))}
         </div>
@@ -265,6 +267,7 @@ function UserMenu({ open, onOpen }: { open: boolean; onOpen: (id: string | null)
             <div style={{ fontSize: 9, color: t.fgSubtle, fontFamily: t.mono, textTransform: "uppercase" }}>{user.role}</div>
           </div>
           <Link to="/me" role="menuitem" style={item}>{tr("nav.myContributions")}</Link>
+          <Link to="/courses" role="menuitem" style={item}>{tr("nav.courses")}</Link>
           {user.role === "admin" && <Link to="/admin/users" role="menuitem" style={item}>{tr("nav.adminUsers")}</Link>}
           <button
             onClick={() => { onOpen(null); logout(); }} role="menuitem"

@@ -341,7 +341,9 @@ role is read from SQLite on every request, so a change takes effect immediately.
 | Verify a value | ❌ | own institution | ✅ |
 | Export (provider, identifications, institution CSV) | ❌ | own institution | ✅ |
 | Post / disagree with an **identification** | identifier flag | identifier flag | ✅ |
-| Set role, institution, identifier flag | ❌ | ❌ | ✅ |
+| Run a course (assign records, set goals) | teacher flag | teacher flag | ✅ |
+| Post on a record assigned to someone else's course | until the lock date | until the lock date | ✅ |
+| Set role, institution, identifier or teacher flag | ❌ | ❌ | ✅ |
 
 ### The identifier flag
 
@@ -364,7 +366,7 @@ Admin-only (`require_role("admin")`, `backend/app/api/users.py`):
 | --- | --- |
 | `GET /api/admin/users?q=&role=&identifiers=&sort=&limit=&offset=` | `q` matches ORCID name, public name, iD or email. `sort` ∈ `name`, `created`, `last_login`, `annotations`, `identifications`; a leading `-` reverses it (counts and dates start most-first). Each row carries `n_annotations` / `n_identifications` (posted) and their `_current` counts (posts carrying the shown value). |
 | `GET /api/admin/users/{id}` | the same row, per-status counts for annotations and identifications **including drafts**, and the 20 latest non-draft identifications |
-| `PATCH /api/admin/users/{id}` | any of `{"role", "institution_code", "is_identifier"}`. `institution_code` must resolve in the registry (`""` clears it). An admin cannot change their own role. |
+| `PATCH /api/admin/users/{id}` | any of `{"role", "institution_code", "is_identifier", "is_teacher"}`. `institution_code` must resolve in the registry (`""` clears it). An admin cannot change their own role. |
 
 - **Drafts are counted, never listed — even for an admin.** *Drafts are private* means
   their author's alone, and an exception for admins would make that promise conditional.
@@ -395,3 +397,67 @@ Note:
   always, everyone else exactly while that route is `now`.
 - The frontend's Verify button (`useCanVerify` in `components/Community.tsx`) and the
   report's curator controls are UI convenience only; the API is the authority.
+
+## Courses and assignments
+
+A teacher assigns a class of students records to transcribe, each with a goal — NatureDB's
+`VolunteerTask`, adapted so a hold on a record always ends by a known date
+(`backend/app/assignments.py`, `api/courses.py`, `frontend/src/pages/Courses.tsx`; the
+plan is `openspec/changes/add-course-assignments/`). Called **course** in code because
+`class` is a Darwin Core column; the UI says 班級課程.
+
+- **The teacher flag**, `users.is_teacher`, sits beside the role like the identifier flag
+  and is set only by an admin on `/admin/users`. Admins may always teach.
+- **Joining** is by invite code (`/join/<code>`). It is the student's consent to the
+  teacher seeing their name, ORCID iD and progress, and the join screen says so.
+- **Assigning** re-runs Explore's own filter (`POST /api/courses/{id}/assign?<Explore
+  query>`) and tops each student up to their goal (at most 200), gaps first. A record that
+  already has a task in this course, or is open or done in any course, is never dealt out
+  again. That exclusion is inside the DuckDB query (`NOT EXISTS` over `ann.course_tasks`),
+  because the completeness flags never change: filtered afterwards, a re-run would hand
+  out the same records. A course holds at most 2,000 live locks.
+
+### The lock
+
+An open task locks its record until `locked_until`: the course's due date, else 14 days,
+never more than 60 days ahead. **Nothing releases it**: it is live only while the task is
+open and the date is in the future, so a forgotten lock simply ends. It also ends at once
+when the student posts on the record (which completes the task), gives the task back, or
+the teacher releases, reassigns (a new lock for the new student), removes the member, or
+archives the course.
+
+While it is live, everyone but the student, the course's teacher and admins gets **409**
+(the detail gives the date and names nobody) on:
+
+- posting an annotation, or posting a draft (a draft saved before the lock may not post
+  during it)
+- creating an identification
+- `transcribe-request` and `transcribe-now`
+
+It never blocks agreeing, disagreeing, verifying, withdrawing, relicensing (only the
+contributor may relicense, at any time, in any status), saving a private draft, or the
+extract endpoints, which write nothing. Posted values are immutable anyway (*Status
+lifecycle*), so there is no "edit" to guard. Every check goes through
+`assignments.check_unlocked`.
+
+Lock state is served by `GET /api/occurrences/{id}/lock` → `{locked, until, can_write}`,
+`private, no-store`, never by the edge-cached record payload: it would be an hour stale
+there and could not differ per viewer. `can_write` comes from the session, so the
+student's own form stays open.
+
+### Naming students to their teacher
+
+The teacher's course page names each member (`public_display_name or display_name`) and
+shows their ORCID iD whether or not they opted in to being named. Like the provider export,
+this is a deliberate exception to `public_name()`: only the course's teacher and admins see
+it, and the student agreed when joining. Every public surface, the lock banner included,
+names nobody.
+
+### Completion
+
+A task completes when its student **posts** an annotation or an identification on the
+record (a draft does not count). The same transaction stamps `completed_at` and sets the
+row's `course_task_id`, which is how a course counts work done for it rather than
+everything the student ever did on those records. An expired open task still completes
+when its student posts. A completed task stays completed if the contribution is later
+withdrawn.

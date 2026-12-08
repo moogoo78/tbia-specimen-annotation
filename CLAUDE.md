@@ -140,6 +140,14 @@ local dev + tests have deterministic users; tests mint JWTs directly via `auth.c
     edit would silently revert at the user's next login. Blank clears it back to null;
     60 chars max; retroactive, since it is a name and not a per-annotation byline.
 
+- **Course assignments lock records, and only through one check.** An open course task
+  blocks new values on its record from everyone but its student, the course's teacher and
+  admins, until `locked_until`. The lock ends by itself on that date, with nothing to
+  release it. Every write path that can put a value on a record calls
+  `assignments.check_unlocked`. Lock state never goes into the edge-cached
+  `GET /api/occurrences/{id}`; it has its own uncached `/lock` endpoint. See *Courses and
+  assignments* in `docs/annotation-schema.md`.
+
 ## Feature guidance (loaded with the code)
 
 Sampling events, the species index (`/species`), contributions public vs personal, and

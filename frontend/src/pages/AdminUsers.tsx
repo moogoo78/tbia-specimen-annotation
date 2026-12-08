@@ -170,6 +170,18 @@ function IdentifierToggle({ u }: { u: AdminUser }) {
   );
 }
 
+/** Lets the user run courses (/courses) — a flag beside the role, like the
+ *  identifier flag. Withdrawing it stops new courses; existing ones keep running. */
+function TeacherToggle({ u }: { u: AdminUser }) {
+  const save = useUserSave(u);
+  return (
+    <input type="checkbox" data-teacher-toggle={u.id} checked={u.is_teacher} disabled={save.isPending}
+      title={save.isError ? (save.error as Error).message : undefined}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => save.mutate({ is_teacher: e.target.checked })} />
+  );
+}
+
 /** Role and institution. The server refuses your own role and an unknown
  *  code; either refusal is shown under the controls. */
 function RoleEditor({ u }: { u: AdminUser }) {
@@ -288,6 +300,9 @@ function UserDetail({ id, onClose }: { id: number; onClose: () => void }) {
           {fact(tr("admin.colRole"), <div><RoleEditor u={u} /></div>)}
           {fact(tr("admin.colIdentifier"), <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
             <IdentifierToggle u={u} />{u.is_identifier ? tr("admin.yes") : tr("admin.no")}
+          </label>)}
+          {fact(tr("admin.colTeacher"), <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+            <TeacherToggle u={u} />{u.is_teacher ? tr("admin.yes") : tr("admin.no")}
           </label>)}
           {fact(tr("admin.publicName"), u.show_in_ranking
             ? (u.public_display_name || u.display_name)

@@ -276,12 +276,14 @@ export interface DevLoginConfig { enabled: boolean; users: DevUser[]; }
 // `display_name` is ORCID's and is refreshed from it at every sign-in;
 // `public_display_name` is the name the user chose to be published under,
 // null meaning "use the ORCID one". Only the pair's *result* is ever public.
-export interface User { id: number; orcid?: string | null; email?: string | null; display_name: string; public_display_name?: string | null; role: string; institution_code?: string | null; is_identifier?: boolean; show_in_ranking?: boolean; default_license?: string; }
+export interface User { id: number; orcid?: string | null; email?: string | null; display_name: string; public_display_name?: string | null; role: string; institution_code?: string | null; is_identifier?: boolean; is_teacher?: boolean; show_in_ranking?: boolean; default_license?: string; }
 
 // A user as the admin user list shows it (GET /api/admin/users).
 export interface AdminUser {
   id: number; orcid?: string | null; email?: string | null; display_name: string;
   public_display_name?: string | null; show_in_ranking: boolean; role: string; is_identifier: boolean;
+  /** May run courses (backend app/assignments.py). */
+  is_teacher: boolean;
   /** The registry code a curator speaks for (e.g. HAST); null = none. */
   institution_code?: string | null;
   created?: string | null; last_login_at?: string | null;
@@ -290,7 +292,7 @@ export interface AdminUser {
   n_identifications: number; n_identifications_current: number;
 }
 export type Role = "contributor" | "curator" | "admin";
-export interface AdminUserPatch { role?: Role; institution_code?: string; is_identifier?: boolean }
+export interface AdminUserPatch { role?: Role; institution_code?: string; is_identifier?: boolean; is_teacher?: boolean }
 export type AdminUserSort = "name" | "created" | "last_login" | "annotations" | "identifications";
 // GET /api/admin/users/{id}. Drafts are counted in the by-status maps, never listed.
 export interface AdminUserDetail {
@@ -670,3 +672,42 @@ export interface Identification extends IdentificationTerms {
   created: string | null;
   modified: string | null;
 }
+
+// ── Courses (backend api/courses.py, app/assignments.py) ───────────────────
+// "Course", never "class": `class` is a DwC column on occurrences.
+export interface Course {
+  id: number; title: string; due_at: string | null; archived: boolean;
+  created: string | null; owner_id: number;
+  /** Only on the teacher's own copy. */
+  invite_code?: string;
+}
+/** Counts per task state. `expired` = open but past its lock date (derived). */
+export interface TaskProgress { open: number; expired: number; completed: number; returned: number }
+export type TaskState = "open" | "expired" | "completed" | "returned";
+export interface CourseTask {
+  id: number; course_id: number; course_title: string | null; occurrence_id: string;
+  assignee_id: number; status: "open" | "completed" | "returned"; state: TaskState;
+  assigned_at: string | null; locked_until: string | null; completed_at: string | null;
+  scientific_name: string | null; catalog_number: string | null; catalog_ref: string | null;
+}
+export interface CourseList {
+  can_teach: boolean;
+  owned: (Course & { n_members: number })[];
+  joined: (Course & { goal: number; progress: TaskProgress | null })[];
+}
+export interface CourseMemberRow {
+  user_id: number; name: string; orcid: string | null; goal: number;
+  joined_at: string | null; progress: TaskProgress;
+}
+/** The teacher's view has `members`; a student's has `goal` + `progress`. */
+export interface CourseDetail {
+  course: Course; tasks: CourseTask[];
+  members?: CourseMemberRow[];
+  goal?: number; progress?: TaskProgress | null;
+}
+export interface AssignResult {
+  assigned: number; locked_until: string;
+  members: { user_id: number; given: number; short: number }[];
+}
+/** GET /api/occurrences/{id}/lock — names nobody. */
+export interface RecordLock { locked: boolean; until: string | null; can_write: boolean }

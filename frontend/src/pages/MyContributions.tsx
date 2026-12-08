@@ -10,6 +10,7 @@ import { ContributionList, Pager } from "../components/Contributions";
 import { AdminSection, DefaultLicense, RankingOptIn } from "../components/ContributorSettings";
 import { SHOW_LICENSE_UI } from "../licenses";
 import { IdentificationCard } from "../components/IdentificationPanel";
+import { TaskList } from "./Courses";
 
 const PAGE = 50;
 // Draft last: it is the one status that is not a contribution yet.
@@ -83,6 +84,8 @@ export function MyContributions() {
       <p style={{ fontSize: 11, color: t.fgMuted, margin: "6px 0 14px", maxWidth: 620, lineHeight: 1.6 }}>
         {tr("mine.blurb")}
       </p>
+
+      <MyTasks />
 
       {/* The standing choices about how your work is published. They live with
           your work rather than in a settings page nobody opens. */}
@@ -159,6 +162,28 @@ function MyIdentifications({ userId }: { userId: number }) {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+// Records assigned to you in a course, across courses. Absent for everyone
+// who has never been assigned anything.
+function MyTasks() {
+  const { t: tr } = useTranslation();
+  const q = useQuery({ queryKey: ["my-tasks"], queryFn: api.myTasks });
+  const items = q.data?.items ?? [];
+  // Open and expired first; finished work is on each course's page.
+  const current = items.filter((x) => x.status === "open");
+  if (q.isLoading || items.length === 0) return null;
+  return (
+    <div style={{ maxWidth: 720, marginBottom: 18 }}>
+      <h3 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 4px" }}>
+        {tr("course.myTasks")} <span style={{ fontFamily: t.mono, fontWeight: 400, color: t.fgMuted }}>· {current.length}</span>
+      </h3>
+      <div style={{ fontSize: 11, color: t.fgMuted, marginBottom: 8 }}>
+        {tr("course.myTasksBlurb")} <Link to="/courses" style={{ color: t.accent }}>{tr("nav.courses")} →</Link>
+      </div>
+      <TaskList tasks={current} showCourse />
     </div>
   );
 }
