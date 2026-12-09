@@ -315,11 +315,11 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
               ann={enrich["recordNumber"]} of={["recordNumber"]} />
             <Field k={tr("col.date")} v={r.standard_date} missing={!r.has_date}
               verbatim={r.event_date as string} ann={enrich["eventDate"]} of={["eventDate"]} />
-            {/* Shown only once annotated, for the same reason as elevation below. */}
-            {(enrich["annotationCountry"] || r.field_states?.["annotationCountry"]?.basis === "disputed") && (
-              <Field k={tr("fields.annotationCountry")} v={null}
-                ann={enrich["annotationCountry"]} of={["annotationCountry"]} />
-            )}
+            {/* On every record, though no provider ships a country: it reads as
+                something a label can answer. Elevation, below, stays hidden until
+                annotated. */}
+            <Field k={tr("fields.annotationCountry")} v={null}
+              ann={enrich["annotationCountry"]} of={["annotationCountry"]} />
             <Field k={tr("col.county")} v={[r.county, r.municipality].filter(Boolean).join(" ")}
               ann={enrich["annotationCounty"] || enrich["annotationMunicipality"]} of={["annotationCounty", "annotationMunicipality"]} />
             <Field k={tr("col.locality")} v={r.locality} ann={enrich["locality"]} of={["locality"]} />
