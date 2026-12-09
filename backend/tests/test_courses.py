@@ -203,6 +203,72 @@ def test_assign_without_the_attach(client, course, monkeypatch):
     assert _task_of(client, STUDENT_B)[0]["occurrence_id"] != first
 
 
+
+@pytest.mark.parametrize("attached", [True, False])
+def test_assign_skips_records_a_local_source_is_working_on(client, course, monkeypatch, attached):
+    """A PPI sheet with a NatureDB volunteer task is not dealt out here."""
+    from app import duck, source_tasks
+
+    monkeypatch.setattr(source_tasks, "held_ids", lambda: frozenset({"r2"}))
+    if not attached:
+        monkeypatch.setattr(duck, "annotations_attached", lambda: False)
+    out = _assign(client, course["id"]).json()
+    given = {t["occurrence_id"] for e in (STUDENT_A, STUDENT_B) for t in _task_of(client, e)}
+    assert out["assigned"] == 2
+    assert "r2" not in given  # the gappiest record, so it would otherwise go first
+    assert given == {"r5", "r1"}
+
+
+def test_a_shortfall_says_how_many_the_source_holds(client, course, monkeypatch):
+    from app import source_tasks
+
+    monkeypatch.setattr(source_tasks, "held_ids", lambda: frozenset({"r2", "elsewhere"}))
+    for s in (STUDENT_A, STUDENT_B):
+        client.patch(f"/api/courses/{course['id']}/members/{_uid(client, s)}",
+                     headers=_h(client, TEACHER), json={"goal": 3})
+    out = _assign(client, course["id"]).json()
+    assert out["assigned"] == 2  # r1 and r5: DS-A's three, less the held r2
+    assert out["skipped_source"] == 1  # only r2 is in the filter
+
+
+def test_no_shortfall_no_skipped_count(client, course, monkeypatch):
+    from app import source_tasks
+
+    monkeypatch.setattr(source_tasks, "held_ids", lambda: frozenset({"r2"}))
+    assert _assign(client, course["id"]).json()["skipped_source"] == 0
+
+
+def test_held_ids_reads_the_registry_named_file_and_follows_changes(tmp_path, monkeypatch):
+    import json
+    import os
+
+    from app import source_tasks
+
+    tasks = tmp_path / "ppi-volunteer-tasks.json"
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({"institutions": {"X": {"datasets": {"naturedb-ppi-5": {
+        "local": {"id_prefix": "ppi-", "tasks_file": str(tasks)}}}}}}))
+    monkeypatch.setattr(source_tasks, "REGISTRY_PATH", str(registry))
+    monkeypatch.setattr(source_tasks, "_cache", None)
+
+    assert source_tasks.held_ids() == frozenset()  # no file yet: nothing held
+
+    tasks.write_text(json.dumps({"tasks": [
+        {"unit_id": 1, "status": "completed"},
+        {"unit_id": 2, "status": "assigned"},
+        {"unit_id": 3, "status": "cancelled"},  # not a held status
+    ]}))
+    assert source_tasks.held_ids() == frozenset({"ppi-1", "ppi-2"})
+
+    tasks.write_text(json.dumps({"tasks": [{"unit_id": 4, "status": "assigned"}]}))
+    st = tasks.stat()
+    os.utime(tasks, (st.st_atime, st.st_mtime + 5))  # a refresh is a newer file
+    assert source_tasks.held_ids() == frozenset({"ppi-4"})
+
+    tasks.write_text("not json")
+    os.utime(tasks, (st.st_atime, st.st_mtime + 10))
+    assert source_tasks.held_ids() == frozenset()  # unreadable: assign as before
+
 # ── the lock ───────────────────────────────────────────────────────────────
 
 def _locked_record(client, course):

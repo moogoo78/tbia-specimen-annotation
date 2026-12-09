@@ -420,6 +420,13 @@ plan is `openspec/changes/add-course-assignments/`). Called **course** in code b
   records back from other courses until it is archived. That exclusion is inside the DuckDB query (`NOT EXISTS` over `ann.course_tasks`),
   because the completeness flags never change: filtered afterwards, a re-run would hand
   out the same records. A course holds at most 2,000 live locks.
+- **Work a source's own volunteers have is skipped too.** NatureDB runs volunteer tasks
+  on PPI, so a PPI record with a NatureDB task, completed or still assigned, is never
+  dealt out (`app/source_tasks.py`): two systems on one sheet is the collision course
+  locks exist to stop. The list is a small file the source exports, named by the
+  registry entry's `local.tasks_file`, not a store column — tasks change daily and the
+  store is rebuilt rarely. Only assignment reads it; the record stays open to anyone
+  who finds it, as it is in NatureDB.
 
 ### The lock
 

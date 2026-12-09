@@ -34,7 +34,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import duck
+from . import duck, source_tasks
 from .models import Course, CourseMember, CourseTask, User
 
 DEFAULT_LOCK = timedelta(days=14)
@@ -229,19 +229,28 @@ async def candidates(db: Session, course_id: int, where: str, params: list[Any],
 
     Excludes any record with a task in this course, and any record open or
     completed in any course — an expired open task is still on someone's
-    list, so it is not dealt out twice."""
+    list, so it is not dealt out twice. Also excludes records a local source's
+    own volunteers have (`source_tasks`: PPI sheets with a NatureDB volunteer
+    task), for the same reason, and inside the query for the same reason."""
     need = min(need, CANDIDATE_CAP)
     if need <= 0:
         return []
+    held = source_tasks.held_ids()
     order = " ORDER BY completeness_score ASC, id ASC"
     if duck.annotations_attached():
         excl = (
             "NOT EXISTS (SELECT 1 FROM ann.course_tasks t WHERE t.occurrence_id = occurrence.id"
             " AND (t.course_id = ? OR t.status IN ('open', 'completed')))"
         )
+        excl_params: list[Any] = [course_id]
+        if held:
+            # An anti-join DuckDB hashes, not list_contains, which scans the
+            # ~10k-id list per row: 11.5s against 1.2s over the whole store.
+            excl += " AND occurrence.id NOT IN (SELECT unnest(?::VARCHAR[]))"
+            excl_params.append(sorted(held))
         clause = f"{where} AND {excl}" if where else f" WHERE {excl}"
         rows = await duck.query(
-            f"SELECT id FROM occurrence{clause}{order} LIMIT ?", params + [course_id, need]
+            f"SELECT id FROM occurrence{clause}{order} LIMIT ?", params + excl_params + [need]
         )
         return [r["id"] for r in rows]
 
@@ -253,7 +262,7 @@ async def candidates(db: Session, course_id: int, where: str, params: list[Any],
         )
         if not rows:
             break
-        ids = [r["id"] for r in rows]
+        ids = [r["id"] for r in rows if r["id"] not in held]
         taken = _taken_ids(db, course_id, ids)
         out.extend(i for i in ids if i not in taken)
         offset += page
@@ -289,6 +298,7 @@ async def assign(db: Session, course: Course, teacher: User, members: list[Cours
             if given[uid] >= need[uid]:
                 pending.remove(uid)
     db.commit()
+    short = sum(need[uid] - given[uid] for uid in need)
     return {
         "assigned": sum(given.values()),
         "locked_until": until.isoformat(),
@@ -296,4 +306,19 @@ async def assign(db: Session, course: Course, teacher: User, members: list[Cours
             {"user_id": uid, "given": given[uid], "short": need[uid] - given[uid]}
             for uid in need
         ],
+        # Why a run came up short, when part of the reason is the source's own
+        # volunteers: counted only on a shortfall, since it costs a scan.
+        "skipped_source": await held_matching(where, params) if short else 0,
     }
+
+
+async def held_matching(where: str, params: list[Any]) -> int:
+    """How many records matching the filter a local source's volunteers have
+    (`source_tasks`) — the ones `candidates` left out for that reason."""
+    held = source_tasks.held_ids()
+    if not held:
+        return 0
+    cond = "occurrence.id IN (SELECT unnest(?::VARCHAR[]))"
+    clause = f"{where} AND {cond}" if where else f" WHERE {cond}"
+    rows = await duck.query(f"SELECT count(*) AS n FROM occurrence{clause}", params + [sorted(held)])
+    return int(rows[0]["n"]) if rows else 0

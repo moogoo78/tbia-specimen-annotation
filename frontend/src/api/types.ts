@@ -708,6 +708,9 @@ export interface CourseDetail {
 export interface AssignResult {
   assigned: number; locked_until: string;
   members: { user_id: number; given: number; short: number }[];
+  /** On a shortfall: records in the filter skipped because NatureDB's own
+   *  volunteers have them (completed or assigned there). */
+  skipped_source?: number;
 }
 /** GET /api/occurrences/{id}/lock — names nobody. */
 export interface RecordLock { locked: boolean; until: string | null; can_write: boolean }

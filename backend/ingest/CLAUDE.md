@@ -91,3 +91,8 @@ search/facets/exports unchanged, and `WHERE data_source = 'tbia'` is the pure sn
   `/tbia/v2/occurrence` serializer, adds `naturedbUnitID`). Row id = `ppi-<unit id>`, the
   annotation key; `occurrence_id` = the ARK/page URL that NatureDB's TBIA feed would publish —
   the crosswalk if TBIA ever harvests PPI itself and the local copy must be retired.
+- PPI's NatureDB volunteer tasks travel separately, as `data/local/ppi-volunteer-tasks.json`
+  (registry `local.tasks_file`), from `scripts/script-export-ppi-volunteer-tasks.py` in
+  NatureDB. Course assignment skips those records (`app/source_tasks.py`). It is **not**
+  part of this pipeline: no `append-local`, no `prepare`, no restart — copy a fresh export
+  into `data/local/` and the next assignment reads it. Refresh it before a class assigns PPI.

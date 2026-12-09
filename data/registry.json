@@ -198,7 +198,7 @@
           "local": {
             "source": "naturedb",
             "file": "local/ppi-tbia.jsonl",
-            "id_prefix": "ppi-",
+            "id_prefix": "ppi-", "tasks_file": "local/ppi-volunteer-tasks.json",
             "rights_holder": "國立屏東科技大學森林系植物標本館"
           }
         }

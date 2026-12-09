@@ -77,6 +77,11 @@ export function AssignToCourse({ filters, total }: { filters: Filters; total: nu
                 <div data-assign-result style={{ marginTop: 8, fontSize: 11 }}>
                   {tr("course.assignedN", { n: result.assigned, date: result.locked_until.slice(0, 10) })}
                   {short > 0 && <div style={{ color: t.fgMuted }}>{tr("course.shortN", { n: short })}</div>}
+                  {short > 0 && (result.skipped_source ?? 0) > 0 && (
+                    <div data-assign-skipped style={{ color: t.fgMuted }}>
+                      {tr("course.skippedSourceN", { n: result.skipped_source })}
+                    </div>
+                  )}
                   {result.assigned === 0 && short === 0 && <div style={{ color: t.fgMuted }}>{tr("course.allAtGoal")}</div>}
                   <div><Link to={`/courses/${chosen}`} style={{ color: t.accent }}>{tr("course.openCourse")} →</Link></div>
                 </div>
