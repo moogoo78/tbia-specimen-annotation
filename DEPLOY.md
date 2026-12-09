@@ -333,9 +333,26 @@ labels it. To get any benefit, add a Cache Rule:
   above; do *not* pin a fixed TTL, or `/api/volunteers` gets the hour too
 - **Browser TTL: Respect origin**
 
-Verify from off-box: `curl -sI https://your-domain.org/api/registry | grep -i
-'cache-control\|cf-cache-status'`. The second request should report
-`cf-cache-status: HIT`.
+Verify from off-box, running it twice:
+
+```bash
+curl -sI "https://your-domain.org/api/occurrences?limit=1" | grep -i 'cache-control\|cf-cache-status'
+curl -sI "https://your-domain.org/api/health" | grep -i 'cache-control\|cf-cache-status'
+```
+
+What correct looks like, and what each wrong answer means:
+
+| You see | Meaning |
+|---|---|
+| `MISS`, then `HIT`, with `max-age=60` | Working: the edge holds it an hour, browsers a minute. |
+| `BYPASS` with `private, no-store` (`/api/health`, `/lock`, anything per-user) | Working: Cloudflare honours the origin's refusal. |
+| `DYNAMIC` on every request | The rule is not matching. Check it is deployed, that it tests *URI Path* (not *URI Full*, which starts `https://`) with the leading `/`, that the action is *Eligible for cache* rather than *Bypass*, and that no later rule or old Page Rule overrides it. |
+| `max-age=14400` (or anything but the origin's 60) | Browser TTL is overriding the origin. Set it to *Respect origin* in the rule, and Caching → Configuration → Browser Cache TTL to *Respect Existing Headers*. A purge cannot reach a browser, so leaving this wrong means visitors see stale counts for hours after every refresh. |
+
+A request carrying an `Authorization` header can be answered from the edge too.
+That is safe: what is cached is the anonymous copy, the origin never marks a
+response made under credentials `public`, so one is never stored, and per-user
+state (drafts, course locks) lives on `no-store` endpoints.
 
 **Cloudflare only protects what it sits in front of.** The origin's Elastic IP
 is discoverable through Certificate Transparency logs and historical DNS, so
