@@ -68,6 +68,11 @@ def test_extract_prompt_targets_gap_fields(client):
     assert "annotationScientificName" in data["target_fields"]
     assert "annotationScientificName" in data["prompt"]
     assert data["image_urls"] == []  # r2 has no media
+    # No provider ships these, so a gap record is asked for them too: the
+    # completeness flags never report them missing.
+    for f in ("annotationCountry", "annotationMinimumElevationInMeters",
+              "annotationMaximumElevationInMeters"):
+        assert f in data["target_fields"] and f in data["prompt"]
 
 
 def test_extract_prompt_lists_every_image(client):

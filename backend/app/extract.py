@@ -172,9 +172,21 @@ def _image_block(image_urls: list[str]) -> str:
     return f"Specimen images (open/fetch every one of these URLs and read them):\n{lines}\n\n"
 
 
+# Fields no provider ships (neither the TBIA export nor NatureDB's carries them),
+# so every record lacks them, and the completeness flags, which only know the
+# three tracked gaps, can never say so. Asked for on every record, or a record
+# with any tracked gap would never be asked for them.
+NO_PROVIDER_FIELDS = (
+    "annotationCountry",
+    "annotationMinimumElevationInMeters",
+    "annotationMaximumElevationInMeters",
+)
+
+
 def _target_fields(record: dict) -> list[str]:
     """The record's gap fields (or all source fields when nothing is missing),
-    always followed by the always-on fields (e.g. the full label transcription)."""
+    plus the fields no provider ships, always followed by the always-on fields
+    (e.g. the full label transcription)."""
     gaps: list[str] = []
     if not record.get("has_identification"):
         gaps += ["annotationScientificName", "annotationVernacularName", "taxonRank"]
@@ -182,7 +194,10 @@ def _target_fields(record: dict) -> list[str]:
         gaps.append("eventDate")
     if not record.get("has_coordinates"):
         gaps += ["verbatimLatitude", "verbatimLongitude", "verbatimCoordinateSystem", "locality"]
-    source = gaps or [f for f in PROMPTABLE_FIELDS if f not in ALWAYS_FIELDS]
+    if gaps:
+        source = gaps + [f for f in NO_PROVIDER_FIELDS if f not in gaps]
+    else:
+        source = [f for f in PROMPTABLE_FIELDS if f not in ALWAYS_FIELDS]
     return source + [f for f in ALWAYS_FIELDS if f not in source]
 
 
