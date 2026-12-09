@@ -305,6 +305,8 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
           <Section title={tr("detail.taxonomy")}><Taxonomy r={r} /></Section>
           <Section title={tr("detail.event")}>
             <CollectorField recordedBy={r.recorded_by as string} />
+            <Field k={tr("fields.recordNumber")} v={r.record_number} mono
+              ann={enrich["recordNumber"]} of={["recordNumber"]} />
             <Field k={tr("col.date")} v={r.standard_date} missing={!r.has_date}
               verbatim={r.event_date as string} ann={enrich["eventDate"]} of={["eventDate"]} />
             <Field k={tr("col.county")} v={[r.county, r.municipality].filter(Boolean).join(" ")}
