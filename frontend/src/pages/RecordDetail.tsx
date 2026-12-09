@@ -58,6 +58,12 @@ const ANNOTATABLE_GROUPS: { labelKey: string; fields: FieldDef[] }[] = [
     { name: "annotationLatitudeDMS", widget: "dms", hemis: ["北緯", "南緯"], degMax: 90, decimalField: "annotationLatitudeDecimal" },
     { name: "annotationLongitudeDecimal", widget: "input" },
     { name: "annotationLatitudeDecimal", widget: "input" },
+    // A range, as NatureDB's altitude / altitude2: a single altitude goes in the
+    // lower field alone. Metres, the DwC minimum/maximumElevationInMeters pair.
+    { name: "annotationMinimumElevationInMeters", widget: "input" },
+    { name: "annotationMaximumElevationInMeters", widget: "input" },
+    // No provider value: the TBIA export has county and municipality, not country.
+    { name: "annotationCountry", widget: "input" },
     { name: "annotationCounty", widget: "input" },
     { name: "annotationMunicipality", widget: "input" },
   ] },
@@ -309,6 +315,11 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
               ann={enrich["recordNumber"]} of={["recordNumber"]} />
             <Field k={tr("col.date")} v={r.standard_date} missing={!r.has_date}
               verbatim={r.event_date as string} ann={enrich["eventDate"]} of={["eventDate"]} />
+            {/* Shown only once annotated, for the same reason as elevation below. */}
+            {(enrich["annotationCountry"] || r.field_states?.["annotationCountry"]?.basis === "disputed") && (
+              <Field k={tr("fields.annotationCountry")} v={null}
+                ann={enrich["annotationCountry"]} of={["annotationCountry"]} />
+            )}
             <Field k={tr("col.county")} v={[r.county, r.municipality].filter(Boolean).join(" ")}
               ann={enrich["annotationCounty"] || enrich["annotationMunicipality"]} of={["annotationCounty", "annotationMunicipality"]} />
             <Field k={tr("col.locality")} v={r.locality} ann={enrich["locality"]} of={["locality"]} />
@@ -316,6 +327,16 @@ export function RecordDetailView({ id, embedded, preview, onFocus, onUnfocus }: 
               v={r.has_coordinates ? `${r.standard_latitude}, ${r.standard_longitude}` : null} missing={!r.has_coordinates}
               verbatim={[r.verbatim_latitude, r.verbatim_longitude].filter(Boolean).join(", ") || undefined}
               ann={coordinateAnnotation(enrich)} of={COORD_FIELDS} />
+            {/* No provider value: neither TBIA nor NatureDB's export carries one,
+                so the row appears only once someone has annotated it — an empty
+                one on every record would claim a gap no provider ever had. */}
+            {(() => {
+              const elev = elevationAnnotation(enrich);
+              const disputed = ELEVATION_FIELDS.some((f) => r.field_states?.[f]?.basis === "disputed");
+              return (elev || disputed) && (
+                <Field k={tr("detail.elevation")} v={null} ann={elev} of={ELEVATION_FIELDS} />
+              );
+            })()}
           </Section>
           <Section title={tr("detail.record")}>
             <Field k="basisOfRecord" v={r.basis_of_record as string} mono />
@@ -611,6 +632,19 @@ function coordinateAnnotation(e: Record<string, Enrichment>): Enrichment | undef
     ...(base as Enrichment),
     proposed_value: [lat?.proposed_value, lon?.proposed_value].filter(Boolean).join(", "),
   };
+}
+
+const ELEVATION_FIELDS = ["annotationMinimumElevationInMeters", "annotationMaximumElevationInMeters"];
+
+/** The elevation pair as one value: "1200–1500 m", or "1200 m" for a single
+ *  altitude (or a range whose ends agree). Folded like the coordinates. */
+function elevationAnnotation(e: Record<string, Enrichment>): Enrichment | undefined {
+  const lo = e["annotationMinimumElevationInMeters"];
+  const hi = e["annotationMaximumElevationInMeters"];
+  if (!lo && !hi) return undefined;
+  const a = lo?.proposed_value, b = hi?.proposed_value;
+  const value = a && b && a !== b ? `${a}–${b}` : (a || b);
+  return { ...((lo || hi) as Enrichment), proposed_value: `${value} m` };
 }
 
 /** The enriched value, with what it replaced. `original` is the record's own

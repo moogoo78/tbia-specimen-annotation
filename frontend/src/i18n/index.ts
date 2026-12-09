@@ -489,7 +489,8 @@ const en = {
     verbatimLatitude: "Latitude (verbatim)", verbatimLongitude: "Longitude (verbatim)",
     annotationLatitudeDMS: "Latitude (DMS)", annotationLongitudeDMS: "Longitude (DMS)",
     annotationLatitudeDecimal: "Latitude (decimal)", annotationLongitudeDecimal: "Longitude (decimal)",
-    annotationCounty: "County", annotationMunicipality: "Municipality",
+    annotationCountry: "Country", annotationCounty: "County", annotationMunicipality: "Municipality",
+    annotationMinimumElevationInMeters: "Elevation, lower (m)", annotationMaximumElevationInMeters: "Elevation, upper (m)",
   },
   // Privacy notice (/privacy). Every claim here is checkable against the code —
   // api/auth.py for what sign-in stores, models.public_name for the naming
@@ -1169,7 +1170,8 @@ const zh: typeof en = {
     verbatimLatitude: "緯度(抄錄)", verbatimLongitude: "經度(抄錄)",
     annotationLatitudeDMS: "緯度(度分秒)", annotationLongitudeDMS: "經度(度分秒)",
     annotationLatitudeDecimal: "緯度(十進位)", annotationLongitudeDecimal: "經度(十進位)",
-    annotationCounty: "縣市", annotationMunicipality: "鄉鎮市區",
+    annotationCountry: "國家", annotationCounty: "縣市", annotationMunicipality: "鄉鎮市區",
+    annotationMinimumElevationInMeters: "海拔下限（公尺）", annotationMaximumElevationInMeters: "海拔上限（公尺）",
   },
   privacy: {
     title: "隱私與資料使用",

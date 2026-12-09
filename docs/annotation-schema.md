@@ -37,6 +37,9 @@
 | 緯度 (度分秒) | `annotationLatitudeDMS` | float | input | 4欄位 => select, option(北緯/南緯), input (度, limit: 0-90), input (分, limit: 0-59), input (秒, limit: 0-59) |
 | 經度 (十進位) | `annotationLongitudeDecimal` | float | input |  |
 | 緯度 (十進位) | `annotationLatitudeDecimal` | float | input |  |
+| 海拔下限（公尺） | `annotationMinimumElevationInMeters` | float | input | 單一海拔只填這格；範圍的下限。即 NatureDB 的 `altitude`、DwC 的 `minimumElevationInMeters` |
+| 海拔上限（公尺） | `annotationMaximumElevationInMeters` | float | input | 範圍的上限，單一海拔時留空。即 NatureDB 的 `altitude2`、DwC 的 `maximumElevationInMeters`。紀錄頁把兩格合成一列「海拔」 |
+| 國家 | `annotationCountry` | string | input | 照標籤所寫抄錄；未寫則留空。即 DwC 的 `country`。紀錄頁只在有人標註後才顯示此列 |
 | 縣市 | `annotationCounty` | string | input |  |
 | 鄉鎮市區 | `annotationMunicipality` | string | input |  |
 

@@ -116,6 +116,14 @@ PROMPTABLE_FIELDS: dict[str, str] = {
     "verbatimCoordinateSystem": "Coordinate/datum system if stated (e.g. TWD67, TWD97, WGS84)",
     "verbatimLatitude": "Latitude exactly as written on the label (DMS or decimal, any format)",
     "verbatimLongitude": "Longitude exactly as written on the label (DMS or decimal, any format)",
+    "annotationCountry": "Country (國家) as written on the label; omit if the label names none",
+    "annotationMinimumElevationInMeters": (
+        "Elevation / altitude (海拔) in metres, number only. A single altitude goes here; "
+        "for a range (e.g. 1200-1500 m) this is the lower end"
+    ),
+    "annotationMaximumElevationInMeters": (
+        "Upper end of an elevation range in metres, number only; omit for a single altitude"
+    ),
     # 標註專用 (Annotation-only)
     "full_text": (
         "The ENTIRE label transcribed verbatim as one block of text — every "
