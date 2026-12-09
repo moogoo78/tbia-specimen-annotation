@@ -134,10 +134,10 @@ Show only records **missing** what you can help with:
 
 - ☐ **Missing coordinates**
 - ☐ **Missing date**
-- ☐ **Missing identification**
+- ☐ **Missing scientific name**
 - ☐ **Has images** — so you can transcribe from the label
 
-> Tip: turn on *Has images* + *Missing identification* to find specimens you can identify from the photo.
+> Tip: turn on *Has images* + *Missing scientific name* to find specimens whose name you can transcribe from the label image.
 
 ----
 
@@ -317,7 +317,7 @@ This closes the loop the project is named for — improvements flow back to the 
 
 ## Quick tips 💡
 
-- Start from **Missing identification + Has images** for the highest-value work
+- Start from **Missing scientific name + Has images** for the highest-value work
 - Use the **Note** field to record your **source** — reviewers rely on it
 - **Save draft** if you're unsure; come back later
 - The **Gaps** column tells you what's missing before you even open a record

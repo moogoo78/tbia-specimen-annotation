@@ -77,7 +77,7 @@ const en = {
   },
   home: {
     tagline: "Closing gaps in specimen metadata",
-    blurb: "A collaborative platform for enriching TBIA natural-history specimen records. Find occurrences missing identification, coordinates, or dates — fill them by hand or with AI-assisted label transcription — and return the community's enrichments to data providers.",
+    blurb: "A collaborative platform for enriching TBIA natural-history specimen records. Find occurrences missing a scientific name, coordinates, or dates — fill them by hand or with AI-assisted label transcription — and return the community's enrichments to data providers.",
     startExploring: "Start exploring",
     browseByGroup: "Browse by biological group",
     browseByOrg: "Browse by organization",
@@ -227,7 +227,7 @@ const en = {
     record_number_text: "or text, e.g. TAI-9",
     record_number_textHint: "Matches any part of the record number — use for numbers that aren't numeric",
     missing_coordinates: "Missing coordinates", missing_date: "Missing date",
-    missing_identification: "Missing identification", has_media: "Has images",
+    missing_identification: "Missing scientific name", has_media: "Has images",
   },
   taxon: {
     search: "Search taxon — Latin or Chinese…", none: "No matching taxa",
@@ -574,9 +574,9 @@ const en = {
     step2Title: "Find a gap",
     step2What: "Filter for the records missing exactly what you can supply.",
     step2Body: "Explore is where you find records. Use the completeness filters to show only records missing what you can help with, then narrow further by group, place or institution.",
-    step2b1: "Missing identification, Missing coordinates and Missing date each narrow the list to records lacking that piece.",
+    step2b1: "Missing scientific name, Missing coordinates and Missing date each narrow the list to records lacking that piece.",
     step2b2: "Has images matters most: it is what lets you read the label and transcribe from it.",
-    step2b3: "Missing identification together with Has images is the highest-value combination — specimens you can identify from the photo.",
+    step2b3: "Missing scientific name together with Has images is the highest-value combination — specimens whose name you can transcribe from the label image.",
     step2b4: "Free-text search matches scientific name, locality, collector and catalog number. Active filters appear as chips under the search bar; click a chip's ✕ to drop it.",
     step2Cta: "Open Explore with these filters",
     // Step 3
@@ -613,7 +613,7 @@ const en = {
     step4Dash: "Your contributions page shows everything you have posted, and how much of it the records now show.",
     // Tips & FAQ
     tipsTitle: "Quick tips",
-    tip1: "Start from Missing identification plus Has images for the highest-value work.",
+    tip1: "Start from Missing scientific name plus Has images for the highest-value work.",
     tip2: "Use the note field to record your source — others rely on it when they agree or disagree.",
     tip3: "Save a draft if you are unsure, and come back later.",
     tip4: "The gaps column tells you what is missing before you even open a record.",
@@ -772,7 +772,7 @@ const zh: typeof en = {
   },
   home: {
     tagline: "填補標本後設資料的缺口",
-    blurb: "TBIA 自然史標本資料的協作標註平台。找出缺少鑑定、座標或日期的標本紀錄，以人工或 AI 輔助的標籤辨識補齊，並將社群共識的補遺回饋給資料提供者。",
+    blurb: "TBIA 自然史標本資料的協作標註平台。找出缺少學名、座標或日期的標本紀錄，以人工或 AI 輔助的標籤辨識補齊，並將社群共識的補遺回饋給資料提供者。",
     startExploring: "開始探索",
     browseByGroup: "依生物類群瀏覽",
     browseByOrg: "依組織單位瀏覽",
@@ -919,7 +919,7 @@ const zh: typeof en = {
     record_number_text: "或文字，例如 TAI-9",
     record_number_textHint: "比對採集號的任一部分，適用於非數字的採集號",
     missing_coordinates: "缺少座標", missing_date: "缺少日期",
-    missing_identification: "缺少鑑定", has_media: "具有影像",
+    missing_identification: "缺少學名", has_media: "具有影像",
   },
   taxon: {
     search: "搜尋分類群（學名或中文名）…", none: "查無符合的分類群",
@@ -1250,9 +1250,9 @@ const zh: typeof en = {
     step2Title: "找出缺漏",
     step2What: "篩選出正好缺少你能補齊項目的紀錄。",
     step2Body: "探索頁面是你尋找紀錄的地方。用完整度篩選只顯示缺少你能協助補齊項目的紀錄，再依類群、地點或機構進一步收斂。",
-    step2b1: "「缺少鑑定」、「缺少座標」、「缺少日期」各自把清單縮小到缺少該項目的紀錄。",
+    step2b1: "「缺少學名」、「缺少座標」、「缺少日期」各自把清單縮小到缺少該項目的紀錄。",
     step2b2: "「具有影像」最關鍵：有影像你才讀得到標籤、才能從標籤轉錄。",
-    step2b3: "同時開啟「缺少鑑定」＋「具有影像」最能發揮價值 — 這些就是你可以從照片鑑定的標本。",
+    step2b3: "同時開啟「缺少學名」＋「具有影像」最能發揮價值 — 這些就是你可以從標籤影像謄錄學名的標本。",
     step2b4: "全文搜尋可比對學名、地點、採集者與館號。已套用的條件會以標籤顯示在搜尋列下方，點標籤的 ✕ 即可移除。",
     step2Cta: "以這組條件開啟探索頁面",
     // 步驟 3
@@ -1286,7 +1286,7 @@ const zh: typeof en = {
     step4Dash: "「個人貢獻」頁面列出你發表過的所有內容，以及其中有多少是標本目前顯示的值。",
     // 實用訣竅與常見問題
     tipsTitle: "實用訣竅",
-    tip1: "從「缺少鑑定」＋「具有影像」開始，最能發揮價值。",
+    tip1: "從「缺少學名」＋「具有影像」開始，最能發揮價值。",
     tip2: "善用備註欄記錄你的來源 — 其他人同意或不同意時都很依賴它。",
     tip3: "不確定時就儲存草稿，稍後再回來。",
     tip4: "「缺漏」欄在你開啟紀錄前就告訴你少了什麼。",

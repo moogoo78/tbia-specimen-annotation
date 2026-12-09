@@ -22,8 +22,8 @@
         "zh": "ISLAND · TBIA 自然史標本標註平台"
       },
       "description": {
-        "en": "A collaborative platform for enriching TBIA natural-history specimen records. Find occurrences missing identification, coordinates or dates, fill them by hand or with AI-assisted label transcription, and return reviewed enrichments to data providers.",
-        "zh": "TBIA 自然史標本資料的協作標註平台。找出缺少鑑定、座標或日期的標本紀錄，以人工或 AI 輔助的標籤辨識補齊，並將審核後的補遺回饋給資料提供者。"
+        "en": "A collaborative platform for enriching TBIA natural-history specimen records. Find occurrences missing a scientific name, coordinates or dates, fill them by hand or with AI-assisted label transcription, and return the community's enrichments to data providers.",
+        "zh": "TBIA 自然史標本資料的協作標註平台。找出缺少學名、座標或日期的標本紀錄，以人工或 AI 輔助的標籤辨識補齊，並將社群共識的補遺回饋給資料提供者。"
       },
       "card": { "title": "填補標本後設資料的缺口" },
       "schema": {
